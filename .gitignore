@@ -11,6 +11,8 @@ data/
 *.db
 *.db-*
 *.local
+__pycache__/
+*.pyc
 *.env
 *.sqlite*
 .playwright/

@@ -11,3 +11,8 @@ work
 *.tgz
 *.sqlite*
 *.zip
+docs/
+.github/
+*.md
+*.pyc
+__pycache__/

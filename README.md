@@ -6,6 +6,8 @@ An OpenAI-compatible gateway for the Tomato AI Platform challenge. One dashboard
 
 ![Gateway overview in local simulation with illustrative traffic](docs/overview.png)
 
+[View all 11 observed results in the simulation screenshot](docs/verification.png) · [Read the verification record](docs/verification.md)
+
 [Architecture](ARCHITECTURE.md) · [Deployment and submission](DEPLOY.md) · [Walkthrough](WALKTHROUGH.md) · [Engineering notes and sources](RESEARCH.md) · [AI usage](AI_USAGE.md)
 
 ## Start here

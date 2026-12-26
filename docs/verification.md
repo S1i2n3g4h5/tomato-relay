@@ -1,5 +1,9 @@
 # Local verification record
 
+[Browser report with observed statuses and timings](verification.png)
+
+A clean Git export also passed a lockfile-only dependency install, all 19 Node tests and the setup script. The same setup provisioned MiniLM from the public model files.
+
 | Run | Result | Upstream |
 | --- | --- | --- |
 | Linux production image | 19/19 passing with network disabled, CPU MiniLM enabled | Fixtures and local adapter responses |
