@@ -154,6 +154,13 @@ export function seed() {
       run('INSERT INTO orders VALUES(?,?,?,?,NULL)', ...row)
   })
 }
+// Status checks should never be classified as requests to create another refund.
+export function seedCandidate() {
+  run(
+    "INSERT OR IGNORE INTO prompts VALUES('refund-intent',3,?,0)",
+    'Choose the action the customer wants now. If they ask about the progress or timing of a prior refund, return other. If they request a new payment reversal or want their money back, return refund. All other messages are other. Return a single lowercase label only. Customer: {{message}}'
+  )
+}
 export function render(name, version, vars) {
   const p = version
     ? one('SELECT * FROM prompts WHERE name=? AND version=?', name, version)
@@ -180,13 +187,11 @@ export function protect(req, res, next) {
 export function errors(err, req, res, next) {
   if (res.headersSent) return res.end()
   const status = err.status || 500
-  res
-    .status(status)
-    .json({
-      error: {
-        type: status === 429 ? 'rate_limit_error' : status >= 500 ? 'server_error' : 'invalid_request_error',
-        message: err.status && err.code && /^[a-z_]+$/.test(err.code) ? err.code : 'request_failed',
-        code: err.status ? status : 500
-      }
-    })
+  res.status(status).json({
+    error: {
+      type: status === 429 ? 'rate_limit_error' : status >= 500 ? 'server_error' : 'invalid_request_error',
+      message: err.status && err.code && /^[a-z_]+$/.test(err.code) ? err.code : 'request_failed',
+      code: err.status ? status : 500
+    }
+  })
 }
