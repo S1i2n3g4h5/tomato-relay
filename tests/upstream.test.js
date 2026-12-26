@@ -1,0 +1,122 @@
+import { test, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after } from 'node:test'
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'tomato-wire-'))
+process.env.SIMULATE = 'false'
+const { complete, providers, circuits } = await import('../providers.js')
+const { db } = await import('../db.js')
+after(() => {
+  db.close()
+  rmSync(process.env.DATA_DIR, { recursive: true, force: true })
+})
+const { redact } = await import('../privacy.js')
+const original = globalThis.fetch
+const usage = { prompt_tokens: 45, completion_tokens: 4, total_tokens: 49 }
+const ok = () =>
+  Response.json({
+    choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    usage
+  })
+const next = () => ({ id: 'sample', ts: Date.now(), detail: { attempts: [] }, cost: 0, tokens: 0 })
+const invoke = (trace, stream = false, emit = async () => {}) =>
+  complete(
+    providers,
+    {
+      messages: [{ role: 'user', content: 'Hello' }],
+      max_tokens: 64,
+      stream,
+      stream_options: stream ? { include_usage: true } : undefined
+    },
+    trace,
+    null,
+    emit,
+    new AbortController().signal
+  )
+afterEach(() => {
+  globalThis.fetch = original
+  for (const k of Object.keys(circuits)) delete circuits[k]
+})
+test('real adapter handles 429 and 503, opens, skips and probes once', async () => {
+  let calls = 0
+  globalThis.fetch = async (url) =>
+    url.includes('groq') ? new Response('', { status: ++calls === 1 ? 429 : 503 }) : ok()
+  const first = next()
+  await invoke(first)
+  assert.deepEqual(
+    first.detail.attempts.map((a) => a.status),
+    [429, 503, 200]
+  )
+  await invoke(next())
+  assert.ok(circuits.groq.until > Date.now())
+  const skipped = next()
+  await invoke(skipped)
+  assert.equal(skipped.detail.attempts[0].state, 'open')
+  circuits.groq.until = Date.now() - 1
+  globalThis.fetch = async () => ok()
+  const recovery = next()
+  await invoke(recovery)
+  assert.equal(recovery.detail.attempts[0].state, 'half-open')
+  assert.equal(circuits.groq.until, 0)
+})
+test('adapter handles timeout before first event and exact SSE usage across fragmented chunks', async () => {
+  const packet = {
+    model: 'gpt-4.1-mini',
+    choices: [{ delta: { content: 'reply' }, index: 0, finish_reason: 'stop' }]
+  }
+  const source =
+    'data: ' +
+    JSON.stringify(packet) +
+    '\r\n\r\ndata: ' +
+    JSON.stringify({ choices: [], usage }) +
+    '\n\ndata: [DONE]\n\n'
+  globalThis.fetch = async (url) => {
+    if (url.includes('groq')) throw new DOMException('timeout', 'TimeoutError')
+    const bytes = new TextEncoder().encode(source)
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          for (const b of bytes) c.enqueue(Uint8Array.of(b))
+          c.close()
+        }
+      })
+    )
+  }
+  const t = next(),
+    out = []
+  await invoke(t, true, async (chunk) => out.push(chunk))
+  assert.equal(t.detail.attempts[0].status, 504)
+  assert.equal(t.tokens, 49)
+  assert.equal(out.length, 2)
+  assert.deepEqual(out[1].usage, usage)
+  assert.equal(t.provider, 'openai')
+})
+test('after any emitted delta a broken stream cannot replay through another provider', async () => {
+  let count = 0
+  globalThis.fetch = async () => {
+    count++
+    return new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+  }
+  const t = next()
+  await assert.rejects(
+    invoke(t, true, async () => {
+      t.started = true
+    }),
+    /stream_interrupted/
+  )
+  assert.equal(count, 1)
+  assert.equal(t.detail.attempts[0].estimated, true)
+  assert.ok(t.cost > 0)
+})
+test('PII examples with common separators', () => {
+  for (const sample of [
+    'person+label@tomato.in',
+    '+91 98765-43210',
+    '987-654-3210',
+    'ABCDE1234F',
+    '१२३४ ५६७८ ९०१२'
+  ])
+    assert.match(redact(sample), /^\[\w+\]$/)
+})

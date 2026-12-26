@@ -1,0 +1,16 @@
+node_modules/
+data/
+.env
+.env.*
+!.env.example
+*.zip
+*.log
+*.pem
+*.key
+*.tgz
+*.db
+*.db-*
+*.local
+*.env
+*.sqlite*
+.playwright/

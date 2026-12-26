@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: tomato-relay
+    runtime: docker
+    plan: standard
+    healthCheckPath: /health
+    disk:
+      name: tomato-ledger
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: ENABLE_EVAL
+        value: "true"
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: SERVICE_TOKEN
+        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false

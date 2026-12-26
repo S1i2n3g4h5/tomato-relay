@@ -1,0 +1,13 @@
+node_modules
+.git
+.env*
+data
+*.log
+*.key
+*.pem
+*.local
+work
+*.db
+*.tgz
+*.sqlite*
+*.zip

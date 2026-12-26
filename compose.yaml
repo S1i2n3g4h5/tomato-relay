@@ -1,0 +1,16 @@
+services:
+  relay:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+      EMBED_PATH: /app/mini
+      PORT: "8080"
+    ports:
+      - "127.0.0.1:8082:8080"
+    volumes:
+      - relay-data:/app/data
+volumes:
+  relay-data:
