@@ -10,7 +10,7 @@ const configured = template
   .replace(/^EMBED_PATH=.*$/m, 'EMBED_PATH=./data/mini')
 try {
   await writeFile('.env', configured, { flag: 'wx', mode: 0o600 })
-  console.log('Created .env with private local tokens. Set GROQ_API_KEY and OPENAI_API_KEY there.')
+  console.log('Created .env with private local tokens. Set GROQ_API_KEY and GEMINI_API_KEY there.')
 } catch (e) {
   if (e.code !== 'EEXIST') throw e
   console.log('Using existing .env.')

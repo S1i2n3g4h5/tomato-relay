@@ -20,4 +20,6 @@ jobs:
       - name: Require live mode and distinct provider results
         env:
           BASE: ${{ inputs.base_url }}
-        run: node scripts/smoke.js "$BASE"
+        run: |
+          node scripts/smoke.js "$BASE"
+          node scripts/wire.js "$BASE"

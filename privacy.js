@@ -26,7 +26,11 @@ export function enforce(body, team) {
   for (const topic of JSON.parse(team.topics)) {
     const word = normalize(topic).trim().toLowerCase()
     const variants = { gambling: ['betting', 'casino', 'जुआ', 'सट्टा'], politics: ['political', 'राजनीति'] }
-    check(![word, ...(Object.hasOwn(variants, word) ? variants[word] : [])].some((t) => folded.includes(t)), 'blocked_topic', 403)
+    check(
+      ![word, ...(Object.hasOwn(variants, word) ? variants[word] : [])].some((t) => folded.includes(t)),
+      'blocked_topic',
+      403
+    )
   }
   const safe = clean(body)
   return { safe, pii: source !== JSON.stringify(safe) }
@@ -128,8 +132,7 @@ export async function lookup(body, team, route, skip) {
   for (const row of rows) {
     const other = words(row.question)
     // Preserve content terms. Dense similarity alone often merges distinct entities.
-    if (other.sort().join(' ') !== [...tokens].sort().join(' ')) continue
-    if (words(row.question).join(' ') !== tokens.join(' ')) continue
+    if (other.join(' ') !== tokens.join(' ')) continue
     const vec = JSON.parse(row.vector)
     const sim = row.question === q ? 1 : v.reduce((sum, x, i) => sum + x * vec[i], 0)
     if (sim >= team.threshold && sim > score) {

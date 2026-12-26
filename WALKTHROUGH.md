@@ -10,7 +10,7 @@ If asked to show real provider independence, use the public smoke script output 
 
 ## 3–6 minutes · Break the primary
 
-In Playground create a team key, pin Groq, enable streaming and simulate a Groq failure. Send a short user message. Inspect the response provider and fallback badge. In Traces, open the matching request. Explain how injected attempts and a successful alternate share a request ID. Repeat for OpenAI after clearing the previous failure.
+In Playground create a team key, pin Groq, enable streaming and simulate a Groq failure. Send a short user message. Inspect the response provider and fallback badge. In Traces, open the matching request. Explain how injected attempts and a successful alternate share a request ID. Repeat for Gemini after clearing the previous failure.
 
 Open providers.js. Walk through routing, expiry, single probe, transient backoff and the first emitted delta. An outage affects future requests through the breaker. A partial function call could already have triggered an external action. A replay after the first emitted chunk could duplicate that action. The adapter tests cover that interruption.
 
@@ -30,7 +30,7 @@ In privacy.js point to redaction, per-team topics, message count, TTL and cosine
 
 Open Evaluations and run the reference comparison. Two versions × two provider models × six labeled cases means 24 paid predictions. The runner disables reuse. A fallback response counts as a provider error for that comparison. Inspect mean latency, total cost and exact label matches. Simulation scores are scripted. Describe the trade-off from the actual run on the screen.
 
-In a local administrator session open Prompts. Promote v2 and show the live badge moving. Pin v1 on one request with tomato_prompt.version=1. The trace identifies the actual revision. Restore the original live version after the walkthrough. Explain how the Experiment page reports A/B arm metrics and how shadowing incurs an additional inference.
+In a local administrator session open Prompts. Promote v3 and show the live badge moving. Pin v1 on one request with tomato_prompt.version=1. The trace identifies the actual revision. Restore the original live version after the walkthrough. Explain how the Experiment page reports A/B arm metrics and how shadowing incurs an additional inference.
 
 ## 15–17 minutes · Show the agent
 
@@ -47,3 +47,10 @@ The order database is intentionally shared by visitors. A prior visitor may have
 5. **Which benchmark do you defend?** Quote both p95 figures and the timer boundaries from the README. The provider interval includes gateway stream forwarding. Connection waiting outside the handler still affects the user.
 
 Finish in API docs. Use the admin MCP action to show yesterday’s IST spend ranking. A fresh live instance can correctly return an empty list until it has traffic on a previous calendar day.
+
+
+### The strongest two-minute addition
+
+Run the same message in Routing lab on Groq and Gemini. Compare first visible text against the per-trace first event. Set Fail Groq, run again and inspect the two attempts and the recovery. Select Export evidence and verify that the report excludes the prompt, generated answer and trial key.
+
+Show [the paired live comparison](docs/live.md). V2 treated “Where is my refund?” as another disbursement request. Both adapters made that exact error. V3 clarified status versus action. The fixture has only six known samples. Explain why this is a regression check and why customer eligibility remains enforced by code. Rerun T101 within one sandbox, then use New sandbox so the next reviewer can exercise a fresh order.

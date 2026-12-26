@@ -18,8 +18,8 @@ if (
   process.env.ADMIN_TOKEN === process.env.SERVICE_TOKEN
 )
   throw Error('Set distinct ADMIN_TOKEN and SERVICE_TOKEN. Use npm run demo for offline testing.')
-if (!demo && (!process.env.GROQ_API_KEY || !process.env.OPENAI_API_KEY))
-  throw Error('Set GROQ_API_KEY and OPENAI_API_KEY')
+if (!demo && (!process.env.GROQ_API_KEY || !process.env.GEMINI_API_KEY))
+  throw Error('Set GROQ_API_KEY and GEMINI_API_KEY')
 if (
   !demo &&
   [process.env.ADMIN_TOKEN, process.env.SERVICE_TOKEN].some(
@@ -44,7 +44,7 @@ if (
   throw Error('Invalid USD_INR')
 process.env.SIMULATE = String(demo)
 process.env.BIND = demo || process.env.RELAY_LOCAL === '1' ? '127.0.0.1' : '0.0.0.0'
-const { seed, hash, run, transaction, one } = await import('./db.js')
+const { seed, seedCandidate, hash, run, transaction, one } = await import('./db.js')
 run('CREATE TABLE IF NOT EXISTS workspace(k TEXT PRIMARY KEY,v TEXT)')
 const mode = demo ? 'simulation' : 'live'
 transaction(() => {
@@ -53,6 +53,7 @@ transaction(() => {
     throw Error('Pick separate DATA_DIR locations for demo and live')
 })
 seed()
+seedCandidate()
 if (demo && process.env.DEMO_HISTORY !== 'false') {
   const { history } = await import('./fixtures.js')
   history()
@@ -78,13 +79,18 @@ function stop(code) {
 }
 for (const service of ['traces', 'control', 'agent', 'runner', 'gateway']) {
   const env = { ...process.env }
+  // The local profile and the host pass tokens explicitly, without loading .env in workers.
+  if (demo) {
+    delete env.GEMINI_API_KEY
+    delete env.GROQ_API_KEY
+  }
   if (service !== 'gateway') {
     delete env.GROQ_API_KEY
-    delete env.OPENAI_API_KEY
+    delete env.GEMINI_API_KEY
   }
   if (service !== 'control') delete env.ADMIN_TOKEN
   if (!['control', 'agent', 'runner'].includes(service)) delete env.SERVICE_TOKEN
-  const child = fork('./' + service + '.js', [], { env })
+  const child = fork('./' + service + '.js', [], { env, execArgv: [] })
   children.push(child)
   child.on('exit', () => stop(1))
   if (service === 'gateway')

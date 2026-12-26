@@ -15,7 +15,7 @@ inspect(
   'Administrator and service secrets',
   env.ADMIN_TOKEN?.length >= 32 && env.SERVICE_TOKEN?.length >= 32 && env.SERVICE_TOKEN !== env.ADMIN_TOKEN
 )
-for (const k of ['GROQ_API_KEY', 'OPENAI_API_KEY']) inspect(k, !!env[k]?.trim())
+for (const k of ['GROQ_API_KEY', 'GEMINI_API_KEY']) inspect(k, !!env[k]?.trim())
 inspect('Evaluation hooks', env.ENABLE_EVAL === 'true')
 inspect('Spend limit', Number(env.GLOBAL_BUDGET_INR || 500) > 0)
 const dir = env.DATA_DIR || './data'
@@ -36,4 +36,6 @@ if (existsSync('.git')) {
     )
   )
 }
+if (env.GEMINI_MODEL) inspect('Gemini model configured', /^gemini-/.test(env.GEMINI_MODEL))
+if (env.GROQ_MODEL) inspect('Groq model configured', !!env.GROQ_MODEL.trim())
 process.exitCode = failed ? 1 : 0

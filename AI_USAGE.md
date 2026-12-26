@@ -1,6 +1,6 @@
 # AI usage log
 
-The project was built with assistance from OpenAI Codex. The challenge permits AI tools and requires the entrant to explain the submitted code. This log records the scope of that assistance.
+The project was built with assistance from Codex. The challenge permits AI tools and requires the entrant to explain the submitted code. This log records the scope of that assistance.
 
 | Area | Assistance | Evidence to review |
 | --- | --- | --- |
@@ -13,3 +13,8 @@ The project was built with assistance from OpenAI Codex. The challenge permits A
 **Verification boundary.** Simulation uses fixture replies and seeded history. Browser test results and local benchmarks were produced with fixtures. Adapter tests inject HTTP responses at the network boundary. Live model quality, live billing and public uptime require the entrant’s provisioned provider accounts and deployed endpoint.
 
 **Entrant review.** The entrant supplied the problem and selected the Docker approach. Before making a personal declaration, review the code, run a credentialed smoke test, exercise promotion and failover, and be prepared to change a route or explain a failed trace during the walkthrough. Record any subsequent human edits and live measurements here.
+
+
+### Second iteration
+
+Codex migrated the upstreams to Groq and Gemini and used one locally configured credential per provider. Live checks confirmed both routes. Truncated output prevented a cache fill in a first probe. A quota failure also triggered an alternate provider in an initial benchmark. Those observations led to a bounded prompt, strict target enforcement, cooldown handling and coverage reporting. Codex added the routing lab, trace evidence, prompt comparison drill-down and a session-scoped refund ledger. Live measurements are in docs/live.md.

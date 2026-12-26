@@ -68,7 +68,7 @@ app.get('/api/snapshot', (req, res) => {
   const span = { '1h': 3600000, '24h': 86400000, '7d': 604800000 }[req.query.range] || 86400000
   const since = Date.now() - span
   const rows = all(
-    "SELECT ts,team,status,provider,ms,cost,tokens,hit,fallback,json_extract(detail,'$.arm') AS arm FROM traces WHERE ts>=? ORDER BY ts DESC LIMIT 50000",
+    "SELECT ts,team,status,provider,ms,cost,tokens,hit,fallback,json_extract(detail,'$.arm') AS arm,json_extract(detail,'$.attempts') AS attempts,json_extract(detail,'$.chaos') AS chaos FROM traces WHERE ts>=? ORDER BY ts DESC LIMIT 50000",
     since
   )
   const buckets = Array.from({ length: 48 }, (_, i) => ({
@@ -78,22 +78,48 @@ app.get('/api/snapshot', (req, res) => {
     spend: 0,
     ms: 0,
     hits: 0,
-    openai: 0,
+    gemini: 0,
     groq: 0,
-    openaiErrors: 0,
+    geminiErrors: 0,
     groqErrors: 0
   }))
+  // Separate attempt health from end-user availability. A 200 after a
+  // fallback is a recovered user and also a failed primary request.
+  const upstream = []
+  const drills = { requests: 0, recovered: 0, totalMs: 0, failures: 0 }
   for (const r of rows) {
     const slot = buckets[Math.min(47, Math.floor(((r.ts - since) * 48) / span))]
     slot.count++
     slot.spend += r.cost
     slot.ms += r.ms
     slot.hits += r.hit
-    if (r.provider) {
-      slot[r.provider]++
-      if (r.status >= 400) slot[r.provider + 'Errors']++
+    if (r.chaos) {
+      drills.requests++
+      if (r.fallback && r.status === 200) {
+        drills.recovered++
+        drills.totalMs += r.ms
+      }
     }
     if (r.status >= 400) slot.failed++
+    for (const attempt of JSON.parse(r.attempts || '[]')) {
+      const provider = attempt.provider
+      if (!['groq', 'gemini'].includes(provider) || !attempt.status) continue
+      if (provider === r.chaos) {
+        drills.failures++
+        continue
+      }
+      slot[provider]++
+      if (attempt.status >= 400) slot[provider + 'Errors']++
+      upstream.push({
+        provider,
+        status: attempt.status,
+        ms: attempt.ms || 0,
+        hit: 0,
+        fallback: 0,
+        tokens: 0,
+        cost: 0
+      })
+    }
   }
   const teams = all("SELECT * FROM teams WHERE name NOT LIKE 'Eval %' ORDER BY id LIMIT 100")
   const names = Object.fromEntries(teams.map((t) => [t.id, t.name]))
@@ -115,6 +141,8 @@ app.get('/api/snapshot', (req, res) => {
     demo,
     enabled: process.env.ENABLE_EVAL === 'true',
     metrics: metrics(rows),
+    attemptsByProvider: groups(upstream, 'provider'),
+    drills,
     buckets,
     byTeam,
     arms: groups(
@@ -142,6 +170,23 @@ app.get('/api/snapshot', (req, res) => {
     orders: all('SELECT * FROM orders'),
     yesterday: yesterday()
   })
+})
+// Match the public trace view, but allow late receipts after a busy period.
+app.post('/api/receipts', (req, res) => {
+  const ids = req.body?.ids
+  check(
+    Array.isArray(ids) &&
+      ids.length > 0 &&
+      ids.length <= 8 &&
+      ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)),
+    'invalid_trace_ids'
+  )
+  const traces = ids
+    .map((id) =>
+      one('SELECT id,model,provider,status,ms,tokens,cost,hit,fallback,detail FROM traces WHERE id=?', id)
+    )
+    .filter(Boolean)
+  res.json({ traces: traces.map((r) => ({ ...r, name: 'Routing lab', detail: JSON.parse(r.detail) })) })
 })
 app.post('/api/redact', (req, res) => {
   check(typeof req.body?.text === 'string' && req.body.text.length <= 4096)

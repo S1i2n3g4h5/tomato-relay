@@ -40,7 +40,7 @@ test('contract, authentication, unknown model and mandatory chaos hook', async (
   assert.equal((await chat('invalid')).status, 401)
   const key = await team()
   const { providers } = (await request('/api/eval/providers')).data
-  assert.deepEqual(providers, ['groq', 'openai'])
+  assert.deepEqual(providers, ['groq', 'gemini'])
   for (const provider of providers) {
     const r = await chat(
       key,
@@ -53,10 +53,10 @@ test('contract, authentication, unknown model and mandatory chaos hook', async (
     assert.equal(r.h.get('x-tomato-fallback'), 'true')
   }
   const r = await chat(key, 'How are you?', { model: 'unknown' })
-  assert.equal(r.h.get('x-tomato-provider'), 'groq')
+  assert.equal(r.h.get('x-tomato-provider'), 'gemini')
   assert.equal(
     (await chat(key, 'quality', {}, { 'X-Tomato-Route': 'quality' })).h.get('x-tomato-provider'),
-    'openai'
+    'groq'
   )
 })
 test('per-key sliding RPM, concurrent budget holds, topic policy and zero budgets', async () => {
@@ -75,7 +75,7 @@ test('cosine reuse with team, negation, amount, entity and model boundaries', as
   assert.equal(await hit('What is the refund policy?'), 'MISS')
   assert.equal(await hit('Explain the refund policy.'), 'HIT')
   assert.equal(await hit('What is the refund policy?', await team()), 'MISS')
-  assert.equal(await hit('What is the refund policy?', key, { model: 'openai' }), 'MISS')
+  assert.equal(await hit('What is the refund policy?', key, { model: 'groq' }), 'MISS')
   assert.equal(await hit('What is not the refund policy?'), 'MISS')
   assert.equal(await hit('What is the return policy?'), 'MISS')
   assert.equal(await hit('refund 100 rupees'), 'MISS')
@@ -89,7 +89,7 @@ test('SSE, forced function calls and streamed tool deltas across models', async 
       function: { name: 'weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } }
     }
   ]
-  for (const model of ['openai', 'groq']) {
+  for (const model of ['gemini', 'groq']) {
     const response = await chat(key, 'Delhi weather', { model, tools })
     assert.equal(response.data.choices[0].message.tool_calls[0].function.name, 'weather')
     const r = await chat(key, 'Delhi weather', {
@@ -138,6 +138,11 @@ test('versioned prompts, background matrix and promotion', async () => {
   assert.equal(r.status, 200)
   const job = await waitFor((d) => d.jobs.find((j) => j.id === r.data.job && j.state === 'complete'))
   assert.equal(job.result.length, 4)
+  assert.ok(job.result.every((row) => row.samples.every((s) => s.provider && s.expected && s.status === 200)))
+  const ids = job.result[0].samples.map((s) => s.trace)
+  const evidence = await request('/api/receipts', { ids })
+  assert.ok(evidence.data.traces.length === 6 && evidence.data.traces.every((r) => r.detail.pinOnly))
+  assert.equal((await request('/api/receipts', { ids: ['bad'] })).status, 400)
   assert.ok(job.result.every((x) => x.errors === 0 && x.cost > 0 && x.ms > 0))
   assert.equal((await request('/api/admin/promote', { name, version: 2 }, admin)).status, 200)
   const c = await chat(service, 'Choose a label', {
@@ -169,9 +174,9 @@ test('A/B arm reporting and shadow result', async () => {
   const r = await request('/api/admin/team', { name: 'Canary', ab: 100, shadow: true }, admin)
   const result = await chat(r.data.api_key, 'Test shadow route')
   const id = result.h.get('x-request-id')
-  assert.equal(result.h.get('x-tomato-provider'), 'openai')
+  assert.equal(result.h.get('x-tomato-provider'), 'groq')
   const job = await waitFor((d) => d.jobs.find((j) => j.id === id && j.state === 'complete'))
-  assert.equal(job.result.candidate, 'groq')
+  assert.equal(job.result.candidate, 'gemini')
   assert.equal(job.result.status, 200)
   assert.ok((await snapshot()).arms.some((a) => a.name === 'B'))
 })

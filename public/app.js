@@ -18,6 +18,7 @@ const nav = {
     ['guardrails', 'Guardrails', 'shield-check']
   ],
   Develop: [
+    ['lab', 'Routing lab', 'git-compare-arrows'],
     ['playground', 'Playground', 'square-terminal'],
     ['prompts', 'Prompts', 'file-text'],
     ['evals', 'Evaluations', 'flask-conical'],
@@ -56,10 +57,10 @@ export const badge = (s, style = '') => '<span class="badge ' + style + '">' + e
 export const fmt = (n) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 1 })
 export const money = (n) => '₹' + Number(n || 0).toFixed(n > 0 && n < 0.1 ? 5 : 2)
 export const time = (t) => new Date(t).toLocaleTimeString('en-GB', { hour12: false })
-export const model = (p) => (p === 'openai' ? 'OpenAI' : p === 'groq' ? 'Groq' : '—')
+export const model = (p) => (p === 'gemini' ? 'Gemini' : p === 'groq' ? 'Groq' : '—')
 const logo = (p) =>
-  p === 'openai'
-    ? '<span class="symbol"><img src="/openai.svg" alt=""></span>'
+  p === 'gemini'
+    ? '<span class="symbol"><img src="/gemini.svg" alt=""></span>'
     : '<span class="symbol groq">g</span>'
 export const table = (cols, rows, ids = []) =>
   rows.length
@@ -177,7 +178,7 @@ export async function refresh() {
     '</select>' +
     btn('refresh', '', 'refresh-cw') +
     (route === 'overview'
-      ? '<a class="button primary" href="#playground">' + icon('square-terminal') + 'Playground</a>'
+      ? '<a class="button primary" href="#lab">' + icon('git-compare-arrows') + 'Routing lab</a>'
       : '') +
     '</div>'
   const [description, body, action] = route === 'overview' ? overview() : views[route](d, circuits)
@@ -291,7 +292,7 @@ function health() {
     'Provider health',
     Object.entries(circuits)
       .map(([name, c]) => {
-        const r = data.byProvider.find((r) => r.name === name)
+        const r = data.attemptsByProvider.find((r) => r.name === name)
         const bars = data.buckets
           .map((b) => {
             const ratio = b[name + 'Errors'] / b[name]
@@ -405,8 +406,38 @@ export function traces(rows) {
     rows.map((t) => t.id)
   )
 }
+function timeline(t) {
+  const d = t.detail
+  const steps = [
+    ['Key and limits', d.admittedMs],
+    ['Guardrails' + (d.redacted ? ' · PII removed' : ''), d.guardedMs],
+    [t.hit ? 'Semantic hit' : 'Cache decision', d.cacheMs],
+    ['First provider event', d.ttft],
+    ['Ledger settled', d.settledMs],
+    ['HTTP complete', t.ms]
+  ]
+    .filter(([, v]) => Number.isFinite(v))
+    .sort((a, b) => a[1] - b[1])
+  const width = Math.max(1, ...steps.map(([, ms]) => ms))
+  return (
+    '<div class="timeline"><h3>Critical path · cumulative</h3>' +
+    steps
+      .map(
+        ([title, ms]) =>
+          '<div class="milestone"><span>' +
+          title +
+          '</span><div><i style="width:' +
+          Math.max(0.6, (100 * ms) / width) +
+          '%"></i></div><code>' +
+          ms +
+          ' ms</code></div>'
+      )
+      .join('') +
+    '</div>'
+  )
+}
 export function detail(id) {
-  const t = data.traces.find((t) => t.id === id)
+  const t = data.traces.find((t) => t.id === id) || window.recentReceipts?.find((t) => t.id === id)
   if (!t) return notice('Refresh the traces to load this request')
   open(
     'Trace details',
@@ -420,7 +451,7 @@ export function detail(id) {
       ' tokens · ' +
       money(t.cost) +
       '</span></div><h3>Provider attempts</h3>' +
-      t.detail.attempts
+      (t.detail.attempts || [])
         .map(
           (a) =>
             '<div class="line split"><strong>' +
@@ -432,7 +463,10 @@ export function detail(id) {
             ' ms</span></div>'
         )
         .join('') +
-      pre(t.detail)
+      timeline(t) +
+      '<details><summary>Raw trace metadata</summary>' +
+      pre(t.detail) +
+      '</details>'
   )
 }
 let busy = false

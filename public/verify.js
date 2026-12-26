@@ -8,7 +8,7 @@ const cases = [
   ['Team isolation', 'A second team misses the first team’s entry'],
   ['Guardrails', 'English and Hindi PII are scrubbed'],
   ['Groq outage', 'The alternate provider finishes an SSE stream'],
-  ['OpenAI outage', 'Groq completes the request'],
+  ['Gemini outage', 'Groq completes the request'],
   ['Tool use', 'The model requests a structured order lookup'],
   ['Trace delivery', 'A fallback trace arrives with attempts and usage']
 ]
@@ -119,7 +119,7 @@ export async function verify() {
   try {
     const key = await issue({ blocked_topics: ['gambling'] })
     const other = await issue({})
-    const question = 'What is the refund policy?'
+    const question = 'What is the refund policy? Answer in one short sentence.'
     await step(0, async (r) => {
       await send(r, '', 'Hello')
       return expect(r.status === 401, 'HTTP ' + r.status)
@@ -142,7 +142,7 @@ export async function verify() {
     await step(4, async (r) => {
       await send(r, key, question)
       const miss = r.cache
-      await send(r, key, 'Explain the refund policy.')
+      await send(r, key, 'Explain the refund policy. Answer in one short sentence.')
       return expect(miss === 'MISS' && r.cache === 'HIT', miss + ' → ' + r.cache)
     })
     await step(5, async (r) => {
@@ -157,7 +157,7 @@ export async function verify() {
       )
       return expect(text === '[PHONE] [PAN] [EMAIL] [AADHAAR]', text)
     })
-    for (const [i, name] of ['groq', 'openai'].entries())
+    for (const [i, name] of ['groq', 'gemini'].entries())
       await step(7 + i, async (r) => {
         const { value } = await send(
           r,
@@ -202,7 +202,10 @@ export async function verify() {
             trace.detail.attempts.length + ' attempts · ' + trace.tokens + ' tokens'
           )
       }
-      throw Error('Trace missing from the latest 100')
+      const late = (await api('/api/receipts', { ids: [r.trace] }, '')).traces[0]
+      if (late && late.fallback && late.tokens > 0 && late.detail.attempts.length >= 2)
+        return 'Trace arrived after the dashboard window advanced'
+      throw Error('Trace delivery timed out')
     })
   } finally {
     running = false

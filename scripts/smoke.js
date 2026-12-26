@@ -31,7 +31,7 @@ assert.equal(
 const discovery = await send('/api/eval/providers')
 assert.equal(discovery.status, 200, 'Set ENABLE_EVAL=true on the target deployment')
 const { providers } = discovery.data
-assert.ok(providers.length >= 2)
+assert.deepEqual([...providers].sort(), ['gemini','groq'])
 const create = async (config = {}) => {
   const r = await send('/api/eval/team', config)
   assert.equal(r.status, 200)
@@ -94,9 +94,10 @@ for (const name of providers) {
   assert.equal(call.data.choices[0].message.tool_calls[0].function.name, 'lookup_order')
   console.log('PASS · ' + name + ' · pinned reply, streaming failover, tool call')
 }
-const q = 'What is the refund policy?'
+const q = 'What is the refund policy? Answer in one short sentence.'
 const first = await chat(q)
 assert.equal(first.status, 200)
+assert.equal(first.data.choices[0].finish_reason, 'stop', 'A partial answer must stay out of the cache')
 assert.equal((await chat(q)).h.get('x-tomato-cache'), 'HIT')
 assert.equal((await chat(q, {}, {}, await create())).h.get('x-tomato-cache'), 'MISS')
 const id = first.h.get('x-request-id')

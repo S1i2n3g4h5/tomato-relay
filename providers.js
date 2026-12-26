@@ -4,20 +4,20 @@ const env = process.env
 export const providers = [
   {
     name: 'groq',
-    model: env.GROQ_MODEL || 'llama-3.1-8b-instant',
+    model: env.GROQ_MODEL || 'Qwen/Qwen3.8-27B',
     url: 'https://api.groq.com/openai/v1',
     key: env.GROQ_API_KEY,
-    input: 0.05,
-    output: 0.08,
+    input: 0.8,
+    output: 4,
     latency: 400
   },
   {
-    name: 'openai',
-    model: env.OPENAI_MODEL || 'gpt-4.1-mini',
-    url: 'https://api.openai.com/v1',
-    key: env.OPENAI_API_KEY,
-    input: 0.4,
-    output: 1.6,
+    name: 'gemini',
+    model: env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
+    url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    key: env.GEMINI_API_KEY,
+    input: 0.25,
+    output: 1.5,
     latency: 900
   }
 ]
@@ -38,7 +38,7 @@ export function route(body, team, req, t) {
   const ranks = {
     cheapest: (p) => p.input + p.output,
     fastest: (p) => p.latency,
-    quality: (p) => (p.name === 'openai' ? 0 : 1)
+    quality: (p) => (p.name === 'groq' ? 0 : 1)
   }
   const ordered = [...providers].sort((a, b) => ranks[policy](a) - ranks[policy](b))
   const a = explicit || ordered[0],
@@ -85,10 +85,14 @@ async function* simulate(body, p) {
         function: { name: 'issue_refund', arguments: JSON.stringify({ order_id: id }) }
       }
     } else answer = 'Order ' + id + ' · ' + q
-  } else if (q.includes('Output exactly refund') || q.includes('Classify the customer')) {
+  } else if (
+    q.includes('Output exactly refund') ||
+    q.includes('Classify the customer') ||
+    q.startsWith('Choose the action')
+  ) {
     answer =
       /refund me|money back/i.test(q.split(':').at(-1)) ||
-      (q.startsWith('Output') && q.endsWith('reverse this charge'))
+      ((q.startsWith('Output') || q.startsWith('Choose the action')) && q.endsWith('reverse this charge'))
         ? 'refund'
         : 'other'
   } else if (body.response_format) {
@@ -149,7 +153,16 @@ async function* upstream(p, body, signal) {
   })
   if (!response.ok) {
     await response.body?.cancel()
-    throw failure(response.status)
+    const error = failure(response.status)
+    if (response.status === 429) {
+      // Retry-After is either a delta in seconds or an HTTP-date.
+      const raw = response.headers.get('retry-after')
+      if (raw) {
+        const ms = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - Date.now()
+        if (Number.isFinite(ms) && ms > 0) error.retryMs = Math.ceil(ms)
+      }
+    }
+    throw error
   }
   if (!body.stream) {
     yield await response.json()
@@ -175,6 +188,8 @@ async function* upstream(p, body, signal) {
 export const circuits = {}
 export async function complete(order, body, t, chaos, emit, signal) {
   for (const [index, p] of order.entries()) {
+    // A benchmark sample must remain on its named target.
+    if (t.detail.pinOnly && index > 0) break
     // Keep injected failures independent of real production health.
     const key = (chaos === p.name ? 'test:' : '') + p.name
     const c = (circuits[key] ??= { fails: 0, until: 0, probe: false })
@@ -191,6 +206,9 @@ export async function complete(order, body, t, chaos, emit, signal) {
       try {
         if (chaos === p.name) throw failure(503)
         const request = { ...body, model: p.model }
+        // Short completions and tool calls should spend their allowance on the visible reply.
+        if (p.name === 'gemini' && p.model.includes('flash-lite')) request.reasoning_effort = 'minimal'
+        if (p.name === 'groq' && /^qwen\//i.test(p.model)) request.reasoning_effort = 'none'
         if (body.stream) {
           if (p.name === 'groq') delete request.stream_options
           else request.stream_options = { ...body.stream_options, include_usage: true }
@@ -218,7 +236,16 @@ export async function complete(order, body, t, chaos, emit, signal) {
             await emit(part)
           }
         }
-        if (!body.stream && !message) throw failure(502)
+        if (!body.stream && (!message || (!message.content && !message.tool_calls?.length)))
+          throw failure(502)
+        if (
+          usage &&
+          Number.isFinite(usage.total_tokens) &&
+          usage.total_tokens > usage.prompt_tokens + usage.completion_tokens
+        ) {
+          // Some adapters report reasoning only in the total token count.
+          usage.completion_tokens = usage.total_tokens - usage.prompt_tokens
+        }
         if (!usage) {
           if (!body.stream) throw failure(502)
           usage = {
@@ -271,7 +298,12 @@ export async function complete(order, body, t, chaos, emit, signal) {
           c.probe = false
           check(false, 'upstream_rejected', 400)
         }
-        if (++c.fails >= 3 || c.probe) {
+        if (e.retryMs) {
+          attempt.retryMs = e.retryMs
+          c.until = Date.now() + e.retryMs
+          c.probe = false
+          attempt.opened = true
+        } else if (++c.fails >= 3 || c.probe) {
           c.until = Date.now() + 15000
           c.probe = false
           attempt.opened = true

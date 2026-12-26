@@ -63,7 +63,7 @@ test('real adapter handles 429 and 503, opens, skips and probes once', async () 
 })
 test('adapter handles timeout before first event and exact SSE usage across fragmented chunks', async () => {
   const packet = {
-    model: 'gpt-4.1-mini',
+    model: 'gemini-3.1-flash-lite',
     choices: [{ delta: { content: 'reply' }, index: 0, finish_reason: 'stop' }]
   }
   const source =
@@ -91,7 +91,7 @@ test('adapter handles timeout before first event and exact SSE usage across frag
   assert.equal(t.tokens, 49)
   assert.equal(out.length, 2)
   assert.deepEqual(out[1].usage, usage)
-  assert.equal(t.provider, 'openai')
+  assert.equal(t.provider, 'gemini')
 })
 test('after any emitted delta a broken stream cannot replay through another provider', async () => {
   let count = 0
@@ -119,4 +119,23 @@ test('PII examples with common separators', () => {
     '१२३४ ५६७८ ९०१२'
   ])
     assert.match(redact(sample), /^\[\w+\]$/)
+})
+
+test('honor upstream Retry-After, preserve evaluation pin and skip cooldown traffic', async () => {
+  let count = 0
+  globalThis.fetch = async (url) => {
+    count++
+    if (url.includes('groq')) return new Response('', { status: 429, headers: { 'retry-after': '35' } })
+    return ok()
+  }
+  const restricted = next()
+  restricted.detail.pinOnly = true
+  await assert.rejects(invoke(restricted), (e) => e.status === 503)
+  assert.equal(count, 1)
+  assert.equal(restricted.detail.attempts[0].retryMs, 35000)
+  assert.ok(circuits.groq.until > Date.now() + 30000)
+  const regular = next()
+  await invoke(regular)
+  assert.equal(regular.provider, 'gemini')
+  assert.equal(count, 2)
 })

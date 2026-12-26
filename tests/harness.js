@@ -18,7 +18,7 @@ export async function sandbox(port, overrides = {}) {
     DATA_DIR: dir,
     DEMO_HISTORY: 'false',
     GROQ_API_KEY: '',
-    OPENAI_API_KEY: '',
+    GEMINI_API_KEY: '',
     FIXTURE_DELAY: '5',
     ...overrides
   }

@@ -205,6 +205,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
   })
   res.set('X-Request-Id', t.id)
   let held = false
+  const elapsed = () => Math.round((performance.now() - start) * 10) / 10
   try {
     const team = auth(req)
     check(team, 'invalid_api_key', 401)
@@ -213,6 +214,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
     res.set('X-RateLimit-Remaining-Requests', String(team.rpm - limits.get(team.hash).length))
     check(team.spent < team.budget, 'budget_exceeded', 429)
     check(team.used < team.tokens, 'token_budget_exceeded', 429)
+    t.detail.admittedMs = elapsed()
     const original = adapt(req)
     if (team.name.startsWith('Eval ')) check(original.max_tokens <= 2048, 'eval_completion_cap')
     const prompt = req.body.tomato_prompt
@@ -223,20 +225,37 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
     }
     const { safe: body, pii } = enforce(original, team)
     t.detail.redacted = pii
+    t.detail.stream = body.stream
+    t.detail.toolCount = body.tools?.length || 0
+    t.detail.guardedSchema = !!body.response_format?.json_schema
+    t.detail.guardedMs = elapsed()
     const order = route(body, team, req, t)
     t.detail.route = order.map((p) => p.name)
     // Enforce a deployment-wide ceiling even across independently minted keys.
     if (!demo) limit('global', Number(process.env.GLOBAL_RPM || 300))
     const chaos = enabled && req.get('X-Tomato-Chaos')?.match(/^fail-provider=([\w-]+)$/)?.[1]
+    if (!chaos && req.get('X-Tomato-Pin') === 'strict') {
+      check(
+        providers.some((p) => body.model === p.name || body.model === p.model),
+        'explicit_model_required'
+      )
+      t.detail.pinOnly = true
+    }
     if (chaos) t.detail.chaos = providers.find((p) => p.name === chaos)?.name
     const validate = schemaFor(body)
     const cache = await lookup(
       body,
       team,
       order[0].name,
-      pii || chaos || team.ab || req.get('X-Tomato-Cache') === 'bypass' || req.get('X-Relay-Job')
+      pii ||
+        chaos ||
+        t.detail.pinOnly ||
+        team.ab ||
+        req.get('X-Tomato-Cache') === 'bypass' ||
+        req.get('X-Relay-Job')
     )
     t.detail.similarity = cache.score
+    t.detail.cacheMs = elapsed()
     t.hit = !!cache.answer
     res.set('X-Tomato-Cache', t.hit ? 'HIT' : 'MISS')
     if (body.stream) sendHeaders(res)
@@ -317,6 +336,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
       settle(t)
       held = false
     }
+    t.detail.settledMs = elapsed()
     const meta = { id: 'chatcmpl-' + t.id, created: Math.floor(t.ts / 1000), model: t.model }
     if (body.stream) {
       if (!t.started) {
@@ -345,6 +365,10 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
     t.status = e.status || 500
     t.detail.error = e.status ? e.code : 'internal'
     if (t.status === 429) res.set('Retry-After', '60')
+    if (t.status === 503 && t.detail.pinOnly) {
+      const c = circuits[t.detail.route[0]]
+      if (c?.until > Date.now()) res.set('Retry-After', String(Math.ceil((c.until - Date.now()) / 1000)))
+    }
     if (res.headersSent) {
       if (!res.destroyed) res.end('data: {"error":{"message":"stream_interrupted"}}\n\n')
     } else {

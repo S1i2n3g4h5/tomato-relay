@@ -4,9 +4,9 @@ This page ties the gateway decisions to primary documentation, measurements, and
 
 ## Compatibility under failure
 
-[OpenAI streaming documentation](https://developers.openai.com/api/docs/guides/streaming-responses) shows that the final usage-only event may contain no choices. The parser tests cover deltas, usage and fragmented byte boundaries. The client should skip empty choice arrays when displaying text. The gateway passes through streamed tool arguments instead of assuming each chunk holds valid JSON.
+[Gemini streaming documentation](https://ai.google.dev/gemini-api/docs/openai) shows that the final usage-only event may contain no choices. The parser tests cover deltas, usage and fragmented byte boundaries. The client should skip empty choice arrays when displaying text. The gateway passes through streamed tool arguments instead of assuming each chunk holds valid JSON.
 
-[Groq compatibility](https://console.groq.com/docs/openai) and [Groq local tool use](https://console.groq.com/docs/tool-use/overview) describe a chat interface with its own field and model support. Groq usage can arrive in x_groq.usage. The Groq path strips stream_options, separately tracks terminal usage, and emits an OpenAI-style usage event on request. On a schema request it asks for a JSON object and validates locally. OpenAI can take a native schema. Test both provider pins to catch an entitlement or compatibility problem hidden by a successful fallback.
+[Groq tool support](https://console.groq.com/docs/tool-use/overview) and the [Gemini model card](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) informed the choices. Both upstreams accepted a tool name, decoded a T103 argument and reported usage in a real streamed request. The upstream adapters normalize Groq’s final x_groq usage extension, request usage on Gemini and keep the wire protocol required by the competition. Function schemas are checked again at the gateway. Short requests use model-specific reasoning settings to preserve visible output under small generation caps.
 
 Compare [Azure’s circuit breaker guidance](https://learn.microsoft.com/azure/architecture/patterns/circuit-breaker) with providers.js. One half-open request bounds the recovery surge. The failure threshold and cooldown are local engineering choices. Three failed attempts can occur in two customer calls. Forcing a failure also skips a populated answer so a judge can see actual routing.
 
@@ -30,9 +30,9 @@ The original 0.93 cutoff rejected the valid paraphrase in the Docker test. The s
 
 ## Pricing and spend
 
-The configured USD per million input/output tokens is 0.05/0.08 for llama-3.1-8b-instant and 0.40/1.60 for gpt-4.1-mini. The assumed exchange rate is 86 INR per USD. These are estimator inputs. Verify the rates, model identifiers and project entitlements at launch against [Groq’s model page](https://console.groq.com/docs/model/llama-3.1-8b-instant) and [OpenAI’s model page](https://developers.openai.com/api/docs/models/gpt-4.1-mini). Prices and conversion rates may change.
+Rates are configured in USD per million input/output tokens. Groq uses 0.80/4.00 and Gemini uses 0.25/1.50. At ₹86 per USD these produce estimates from upstream token counts. Check the [Groq model card and prices](https://console.groq.com/docs/models), [Groq function support](https://console.groq.com/docs/tool-use/overview) and [Gemini prices](https://ai.google.dev/gemini-api/docs/pricing) when deploying. Model IDs, upstream entitlements and rates can change. The solver's default models were selected after sending pinned requests to each provider.
 
-For 1,000 input tokens and 200 output tokens, the sample Groq charge is ₹0.005676 and the OpenAI estimate is ₹0.06192. Matching provider prompt and completion counts fixes the units. The comparison charges every successful attempt including a repair. The database stores full precision and the view rounds for display. A cache hit creates zero new model charges. The estimator omits tax, negotiated rates and vendor-side prompt-cache discounts.
+For 1,000 input and 200 output tokens, estimated cost is ₹0.13760 on Groq or ₹0.04730 on Gemini. Vendor usage includes hidden completion work when counted in total tokens. The estimate does not include discounts, taxes or credits.
 
 ## Persistence and control
 

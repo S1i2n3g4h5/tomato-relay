@@ -1,8 +1,8 @@
 // An isolated loopback profile alongside the public demo on port 8080.
 import { loadEnvFile } from 'node:process'
 loadEnvFile('.env')
-if (!process.env.GROQ_API_KEY || !process.env.OPENAI_API_KEY) {
-  console.error('Set GROQ_API_KEY and OPENAI_API_KEY in .env. Run npm run check to verify settings.')
+if (!process.env.GROQ_API_KEY || !process.env.GEMINI_API_KEY) {
+  console.error('Set GROQ_API_KEY and GEMINI_API_KEY in .env. Run npm run check to verify settings.')
   process.exit(1)
 }
 process.env.PORT = String(process.env.LOCAL_LIVE_PORT || 8081)

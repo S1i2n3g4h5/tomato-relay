@@ -1,10 +1,12 @@
 # Tomato Relay
 
-An OpenAI-compatible gateway for the Tomato AI Platform challenge. One dashboard shows where a request went, what it cost, whether its answer came from cache, and how the gateway recovered when a provider failed.
+An OpenAI-compatible chat gateway backed by Groq and Gemini for the Tomato AI Platform challenge. One dashboard shows where a request went, what it cost, whether its answer came from cache, and how the gateway recovered when a provider failed.
 
 **Try it in the browser.** Open **Verification → Run checks**. Each row comes from an HTTP request to the running instance. The report includes trace IDs, observed status codes and elapsed time. Open **Traces** and select a fallback row for the attempt timeline.
 
-![Gateway overview in local simulation with illustrative traffic](docs/overview.png)
+[Start locally in Windows](docs/first-run.md) · [Live model evidence](docs/live.md) · [Three-line submission](SUBMISSION.md)
+
+![Gateway overview from the live local workspace](docs/overview.png)
 
 [View all 11 observed results in the simulation screenshot](docs/verification.png) · [Read the verification record](docs/verification.md)
 
@@ -26,12 +28,23 @@ Setup generates random administrator and service tokens once and verifies four l
 
 ### Connect both providers
 
-1. Put **GROQ_API_KEY** and **OPENAI_API_KEY** in the ignored local .env created above. Leave the generated SERVICE_TOKEN private. Use billable projects with access to the configured models.
+1. Put **GROQ_API_KEY** and **GEMINI_API_KEY** in the ignored local .env created above. Leave the generated SERVICE_TOKEN private. Use billable projects with access to the configured models.
 2. Run `npm run check` and then `npm run live`. Open [localhost:8081](http://127.0.0.1:8081). Open the workspace menu at the bottom left and enter ADMIN_TOKEN from your own .env to manage policies. The public viewer can create a scoped evaluation key from Playground.
 3. In a separate terminal, run `npm run smoke -- http://127.0.0.1:8081`. The probe requires live mode, checks both providers independently, exercises tool calls and forces failover in both directions. It consumes provider quota. If either pinned model falls back, the smoke test fails.
 4. For the same live image used by the deployment, run `docker compose up -d --build` and open [localhost:8082](http://127.0.0.1:8082). The Compose volume has a separate ledger. For a native single-service host use `npm start` with a persistent DATA_DIR and the model path configured.
 
-Live mode requires both keys and two distinct workspace tokens. The two upstream adapters target Groq and OpenAI. Only an actual live smoke run confirms provider access. The deployment checklist and CI job are in [DEPLOY.md](DEPLOY.md).
+Two adapters run with Groq and Gemini. The local live smoke test pinned both independently. The production container passed the same check. See [actual measurements](docs/live.md) and [release steps](DEPLOY.md).
+
+## Walkthrough with evidence
+
+1. Open **Routing lab**. Send the same support request through both providers. Compare first text, total latency, usage and estimated spend. Inject a failure, rerun, inspect upstream attempts and export the receipts.
+2. Open **Evaluations**. Compare refund-intent v2 and v3. Review the status check that both older prompts classified incorrectly. Only fully covered runs enter the ranking.
+3. In **Refund agent**, try T101 twice and then T102. The first order has one ledger reference. The delivered order requires human review. Select a turn to inspect its trace.
+4. Open **Verification** and run the contract in a signed-out browser. The suite uses provider quota in live mode.
+
+![Two real upstreams compared with first-text timing, actual usage and estimated spend](docs/live-routing.png)
+
+[Live browser checks](docs/live-checks.png) · [Injected Groq outage](docs/live-recovery.png) · [Measured evaluation](docs/live.md)
 
 ## Judge contract
 
@@ -44,43 +57,41 @@ TEAM=$(curl -fsS "$BASE/api/eval/team" -H 'Content-Type: application/json' \
   -d '{"rpm":60,"budget_inr":5,"blocked_topics":["gambling"]}')
 KEY=$(node -p "JSON.parse(process.argv[1]).api_key" "$TEAM")
 curl -iN "$BASE/v1/chat/completions" -H "Authorization: Bearer $KEY" \
-  -H 'Content-Type: application/json' -H 'X-Tomato-Chaos: fail-provider=groq' \
+  -H 'Content-Type: application/json' -H 'X-Tomato-Chaos: fail-provider=gemini' \
   -d '{"model":"auto","stream":true,"messages":[{"role":"user","content":"Name a fruit."}]}'
 ```
 
-The default evaluation route selects Groq first. The example should yield `X-Tomato-Provider: openai`, `X-Tomato-Fallback: true`, SSE deltas and a terminal `[DONE]`. Each response carries `X-Request-Id`. Chaos and team provisioning depend on ENABLE_EVAL. A positive cap on public trial funding and a deployment-wide spend ceiling bound exposure. See [deployment settings](DEPLOY.md).
+The default evaluation team selects Gemini first under its price policy. The example should yield `X-Tomato-Provider: groq`, `X-Tomato-Fallback: true`, SSE deltas and a terminal `[DONE]`. Each response carries `X-Request-Id`. Chaos and team provisioning depend on ENABLE_EVAL. A positive cap on public trial funding and a deployment-wide spend ceiling bound exposure. See [deployment settings](DEPLOY.md).
 
 | Endpoint | Behavior |
 | --- | --- |
 | GET /health | Startup mode, embedding backend and provider names. |
-| GET /api/eval/providers | Returns `{"providers":["groq","openai"]}`. |
+| GET /api/eval/providers | Returns `{"providers":["groq","gemini"]}`. |
 | POST /api/eval/team | Empty JSON or optional rpm, budget_inr, blocked_topics. Returns api_key once. |
 | GET /v1/models | Team bearer, model IDs and owners. |
-| POST /v1/chat/completions | OpenAI text chat, streamed deltas, tool definitions, function arguments and tool results. |
+| POST /v1/chat/completions | Compatible text chat, streamed deltas, tool definitions, function arguments and tool results. |
 | GET /api/snapshot | Dashboard metrics, recent metadata and job results. Admin bearer unlocks policy and key metadata. |
 | POST /api/admin/:action | Admin only. See the allowlist in control.js. |
 | POST /api/refund | JSON message with T101, T102 or T103. Mock orders and gateway traces. |
 | POST /api/reference-eval | Fixed 24-call reference matrix, deduplicated for five minutes. |
 | POST /mcp | Admin bearer. Stateless JSON-RPC with tool discovery and calls. |
 
-### OpenAI SDK
+### Fetch a streaming completion
 
-```python
-import os
-from openai import OpenAI
-client = OpenAI(base_url=os.environ["TOMATO_URL"] + "/v1",
-                api_key=os.environ["TOMATO_TEAM_KEY"])
-for event in client.chat.completions.create(
-    model="auto", stream=True, stream_options={"include_usage": True},
-    messages=[{"role":"user","content":"What is the refund policy?"}]
-):
-    if event.choices:
-        print(event.choices[0].delta.content or "", end="", flush=True)
-    elif event.usage:
-        print(event.usage)
+```js
+const r = await fetch(base + '/v1/chat/completions', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer ' + teamKey, 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    model: 'gemini', stream: true, stream_options: { include_usage: true },
+    messages: [{role: 'user', content: 'Say hello in Hindi.'}]
+  })
+})
+if (!r.ok) throw Error('HTTP ' + r.status)
+for await (const event of r.body.pipeThrough(new TextDecoderStream())) process.stdout.write(event)
 ```
 
-Use `model=auto` or an unknown model for team routing. The aliases `groq` and `openai` and the configured model IDs pin the primary. `X-Tomato-Route` accepts cheapest, fastest and quality. Use `X-Tomato-Cache: bypass` to force dispatch. Requests accept one choice with text content. Unsupported image/audio inputs and multiple choices return a client error.
+Use `model=auto` or an unknown model for team routing. The aliases `groq` and `gemini` and the configured model IDs pin the primary. `X-Tomato-Route` accepts cheapest, fastest and quality. Use `X-Tomato-Cache: bypass` to force dispatch. Requests accept one choice with text content. Unsupported image/audio inputs and multiple choices return a client error.
 
 ### Registry and structured output
 
@@ -101,6 +112,12 @@ Omit version to follow the live pointer. Set `tomato_prompt.version` to an integ
   "name":"receipt","schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}
 }}}
 ```
+
+## Three decisions the reviewer can reproduce
+
+- **Model routing.** Stream the same prompt twice in Routing lab. Run one stream directly and inject a failure into the other. Export the metadata and compare provider attempts. The new traces show cumulative processing time separately from first visible text.
+- **Evaluation correctness.** Set the header X-Tomato-Pin to strict on an explicit provider to disable benchmark spillover. A model that is throttled cannot receive credit for a successful response from its alternate. The runner honors short Retry-After windows and records the initial request ID.
+- **Action safety.** A refund-status request can produce a classification error without releasing a second payment. The sandbox checks intent, order ID, eligibility, lookup and a unique receipt. See [the live six-case comparison and ledger](docs/live.md).
 
 ## Coverage and evidence
 
@@ -127,6 +144,8 @@ The [verification record](docs/verification.md) includes the container, browser 
 npm test
 npm run load
 npm run smoke -- http://127.0.0.1:8080 --simulation
+# With both keys in the host and a live server running
+node scripts/wire.js http://127.0.0.1:8081
 ```
 
 The suite uses isolated temporary databases. HTTP adapter tests supply synthetic upstream responses including fragmented SSE, timeouts, throttling, a broken stream and a half-open circuit. The separate live workflow exercises the external service URL.
@@ -142,9 +161,11 @@ Docker Linux, Node 24.24.0, 50 warmed connections followed by **50 simultaneous 
 
 The gateway timer starts after Express parses JSON. The excluded interval starts at provider dispatch and includes reading, parsing and forwarding its stream. The client-side measure includes connection scheduling, queueing, parsing and transport. Only the handler measure met the 50 ms target on this run. Rerun before citing a result on another machine. No external model quota was spent on the load test.
 
+A repeat run on the migrated Linux image completed 50/50 in 254 ms. Handler p95 after the adapter interval was 1.4 ms. Client elapsed minus the same interval was 58.13 ms at p95. Connection queueing is still visible. These two measurements use the same simulated load driver. The live comparison in Routing lab measures the two network calls separately.
+
 ## Evidence and limits
 
-- The offline test suite passed 19 checks in the built Linux image with MiniLM. Browser verification covered the eleven checks in simulation. An isolated production boot used placeholder environment values with the network disabled to verify a clean ledger and zero-budget rejection. Real provider billing, public hosting and provider model access need the live smoke run.
+- The isolated test suite passed 21 checks. Both live adapters also passed eleven browser checks, pinned function selection, SSE failure recovery, schema validation and streamed tool arguments. A second smoke probe passed against the production Docker image. Public hosting is pending.
 - Cost is a configurable INR conversion of reported usage and configured list rates. Missing usage on an interrupted stream is marked estimated. Model overrides need an accompanying price review in providers.js.
 - One host and one durable disk. RPM and circuit state reset on restart. Dashboard rollups use up to the most recent 50,000 traces and show the latest 100 rows. A hard process loss can drop queued trace metadata.
 - The public evaluator can mint capped keys and view team metrics and built-in examples. Use synthetic prompts and mock orders. Keep all admin credentials in the local environment or host settings.

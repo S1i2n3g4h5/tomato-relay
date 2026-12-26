@@ -4,11 +4,11 @@ The single deployed image starts five independently scheduled Node processes. On
 
 ```mermaid
 flowchart LR
-  Client[OpenAI SDK or browser] --> G[Gateway]
+  Client[SDK or browser] --> G[Gateway]
   G -->|HTTP| C[Control API, admin UI and MCP]
   G -->|HTTP| A[Refund agent]
   A -->|Bearer and tools| G
-  G -->|redacted chat or SSE| P[Groq or OpenAI]
+  G -->|redacted chat or SSE| P[Groq or Gemini]
   G -->|metadata over IPC| Q[Supervisor queue]
   Q --> T[Trace worker]
   T -->|batches| S[(SQLite WAL)]
@@ -21,7 +21,7 @@ flowchart LR
 
 ## Follow one request
 
-1. **Authenticate and meter.** Hash the bearer token, join the active key to its team, then apply a rolling 60-second per-key window. A rejected request gets an OpenAI-shaped error and request ID. The live gateway also checks a shared RPM ceiling.
+1. **Authenticate and meter.** Hash the bearer token, join the active key to its team, then apply a rolling 60-second per-key window. A rejected request gets an SDK-compatible error and request ID. The live gateway also checks a shared RPM ceiling.
 2. **Resolve input.** Validate the supported chat surface, optionally expand a pinned or active prompt and apply topic policy plus PII replacement to input values. The traces contain counts and flags. MiniLM runs on the host. Redacted prompts reach the external API.
 3. **Choose a route.** An explicit model pins the primary. For auto and unknown models, the policy chooses price, a 0.8/0.2 latency EWMA, or a configured quality preference. A randomized request-ID bucket optionally switches to the alternate arm. Chaos bypasses reuse and targets a separate test circuit.
 4. **Check cache.** Short single-user questions with stable settings are eligible. On a hit, emit a fresh completion ID and zero new usage. Cache isolation includes team, selected provider, generation settings and policy context. Review privacy.js for exact exclusions.
@@ -92,3 +92,12 @@ The deployed topology assumes one replica with a durable local filesystem. SQLit
 | agent.js | Tool definitions, order identity, eligibility, receipts and response loop |
 | fixtures.js | Local demo history only |
 | tests/ | Contract and upstream fault tests, load harness |
+
+
+## Pinned comparisons and receipt isolation
+
+Benchmark samples carry X-Tomato-Pin with value strict. The runner never grades a fallback as the original model. It can wait once for an explicitly returned cooldown up to 90 seconds and keeps the first attempt ID. The breaker honors a positive Retry-After from a 429. Ordinary user traffic retains alternate dispatch before any emitted event. Provider health counts attempts, excluding cache hits and injected failures. Served traffic counts final destinations. Recovery drills appear separately.
+
+Routing lab sends two concurrent calls with cache disabled. First visible text uses the browser clock. The trace timer reports the first upstream event, which can be a role delta. The lab joins each stream with a delayed trace receipt. Its export excludes the team key, user prompt and generated text. Thirty-day spend scales a single pair at the selected daily volume. A longer answer, price change or currency movement changes the estimate.
+
+Refund sessions use one random UUID per browser tab. A new sandbox creates an independent receipt namespace. The payment tool verifies a prior lookup in the current loop, the original order ID, request intent and eligibility inside the ledger flow. Receipts use a unique session and order pair. Agent startup reaps mock receipts older than 30 days. Clients omitting session use the original shared example ledger. Tool declarations and results pass through the gateway. Only an issue_refund receipt from the current turn qualifies as a newly issued refund.

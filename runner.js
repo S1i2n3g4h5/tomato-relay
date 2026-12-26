@@ -2,8 +2,9 @@ import { one, run, transaction, internal, origin, hash, issue, render } from './
 import { setTimeout as sleep } from 'node:timers/promises'
 import { providers } from './providers.js'
 run("UPDATE jobs SET state='interrupted',payload='{}' WHERE state='running'")
-async function call(body, team) {
+async function call(body, team, pinned = false) {
   const headers = { ...internal(), 'X-Relay-Job': '1', 'X-Tomato-Cache': 'bypass' }
+  if (pinned) headers['X-Tomato-Pin'] = 'strict'
   if (team !== 1) headers.Authorization = 'Bearer ' + issue(team)
   const start = performance.now()
   try {
@@ -24,6 +25,7 @@ async function call(body, team) {
       cost,
       provider,
       status: response.status,
+      retry: Number(response.headers.get('retry-after')) || 0,
       text: result.choices?.[0]?.message.content || ''
     }
   } finally {
@@ -48,22 +50,41 @@ async function evaluate({ name, versions, cases, team }, job) {
       results.push(row)
       for (const example of cases) {
         const prompt = render(name, version, example)
-        const r = await call(
-          {
-            model: p.model,
-            messages: [{ role: 'user', content: prompt.body }],
-            max_tokens: 48,
-            temperature: 0
-          },
-          team
-        )
+        const query = {
+          model: p.model,
+          messages: [{ role: 'user', content: prompt.body }],
+          max_tokens: 64,
+          temperature: 0
+        }
+        let r = await call(query, team, true)
+        const prior = []
+        // Retry only a rejected pinned sample. A 200 from the alternate must
+        // never be scored as evidence about the pinned model.
+        if (r.status === 503 && r.retry > 0 && r.retry <= 90) {
+          prior.push(r.id)
+          run('UPDATE jobs SET result=? WHERE id=?', JSON.stringify(results), job)
+          await sleep(r.retry * 1000 + 120)
+          r = await call(query, team, true)
+        }
         const ok = r.status === 200 && r.provider === p.name
         const match = ok && r.text.trim().toLowerCase() === example.expected.trim().toLowerCase()
         row.correct += Number(match)
         row.errors += Number(!ok)
         row.cost += r.cost
         row.ms += r.ms / cases.length
-        row.samples.push({ trace: r.id, match, provider: r.provider, status: r.status })
+        const label = r.text.trim().toLowerCase()
+        const known = cases.some((c) => c.expected.trim().toLowerCase() === label)
+        row.samples.push({
+          trace: r.id,
+          match,
+          provider: r.provider,
+          status: r.status,
+          prior,
+          expected: example.expected,
+          observed: ok ? (known ? label : '[unrecognized label]') : null,
+          ms: r.ms,
+          cost: r.cost
+        })
         run('UPDATE jobs SET result=? WHERE id=?', JSON.stringify(results), job)
       }
     }

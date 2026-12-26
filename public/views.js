@@ -1,3 +1,5 @@
+import { matrix, samples } from './evidence.js'
+import { lab, labActions } from './lab.js'
 import {
   esc,
   btn,
@@ -95,6 +97,7 @@ const armTable = (rows) =>
   )
 import { verification, verify } from './verify.js'
 export const views = {
+  lab,
   verify: verification,
   traces: (d) => [
     'Inspect the latest 100 gateway requests and their provider attempts.',
@@ -124,6 +127,36 @@ export const views = {
         ])
       )
     ) +
+      '<br>' +
+      panel(
+        'Upstream attempts',
+        table(
+          ['Provider', 'Calls', 'Error rate', 'p50', 'p95'],
+          d.attemptsByProvider.map((r) => [
+            model(r.name),
+            fmt(r.requests),
+            r.errors.toFixed(2) + '%',
+            Math.round(r.p50) + ' ms',
+            Math.round(r.p95) + ' ms'
+          ])
+        ),
+        badge('Injected failures excluded', 'pale')
+      ) +
+      '<br>' +
+      panel(
+        'Recovery drills',
+        box(
+          list([
+            ['Injected failures', fmt(d.drills.failures)],
+            ['Recovered requests', d.drills.recovered + ' / ' + d.drills.requests],
+            [
+              'Mean recovery time',
+              d.drills.recovered ? Math.round(d.drills.totalMs / d.drills.recovered) + ' ms' : '—'
+            ]
+          ])
+        ),
+        link('lab', 'Simulate outage')
+      ) +
       '<br>' +
       panel('Served traffic', armTable(d.byProvider))
   ],
@@ -184,7 +217,7 @@ export const views = {
             list([
               ['Cheapest', 'Lowest combined unit price'],
               ['Fastest', 'Smoothed response time'],
-              ['Quality', 'OpenAI first']
+              ['Quality', 'Groq first']
             ])
           )
         ),
@@ -235,11 +268,11 @@ export const views = {
           input('key', 'Team API key', apiKey(), 'password', 'autocomplete="off"') +
             (d.enabled ? btn('trial', 'Create evaluation key', 'key-round') : '') +
             grid(
-              select('model', 'Model', ['auto', 'groq', 'openai']),
+              select('model', 'Model', ['auto', 'groq', 'gemini']),
               select('policy', 'Route', ['default', ...routes])
             ) +
             area('message', 'User message', 'What is the refund policy?') +
-            select('chaos', 'Simulate failure', ['none', 'groq', 'openai'], sessionStorage.chaos || 'none') +
+            select('chaos', 'Simulate failure', ['none', 'groq', 'gemini'], sessionStorage.chaos || 'none') +
             '<div class="flex wrap">' +
             toggle('stream', 'Stream', true) +
             toggle('skip', 'Bypass cache') +
@@ -304,7 +337,8 @@ export const views = {
               'Dataset',
               d.datasets.map((x) => [x.name, x.name + ' · ' + x.cases.length + ' cases'])
             ) +
-            submit('run', !d.admin && d.enabled ? 'Run reference comparison' : 'Start evaluation', 'play')
+            submit('run', !d.admin && d.enabled ? 'Run reference comparison' : 'Start evaluation', 'play') +
+            (d.admin ? btn('rematch', 'Compare v2 with status-aware v3', 'git-compare-arrows') : '')
         )
       ),
       panel(
@@ -327,24 +361,7 @@ export const views = {
     ) +
       d.jobs
         .filter((j) => j.kind === 'eval')
-        .map(
-          (j) =>
-            panel(
-              'Evaluation · ' + time(j.ts),
-              table(
-                ['Prompt', 'Model', 'Accuracy', 'Avg latency', 'Cost', 'Errors'],
-                (j.result || []).map((r) => [
-                  esc(r.name) + ' v' + r.version,
-                  esc(r.model),
-                  r.correct + ' / ' + r.total,
-                  Math.round(r.ms) + ' ms',
-                  money(r.cost),
-                  r.errors
-                ])
-              ),
-              badge(j.state, j.state === 'complete' ? '' : 'warn')
-            ) + '<br>'
-        )
+        .map(matrix)
         .join('')
   ],
   experiments: (d) => [
@@ -374,7 +391,7 @@ export const views = {
       )
   ],
   agent: (d) => [
-    'Resolve a customer request using mock orders and gateway tool calls.',
+    'Resolve a mock order through the gateway. Each browser tab gets an isolated refund ledger.',
     grid(
       panel(
         'Refund desk',
@@ -391,7 +408,13 @@ export const views = {
                 ' · ₹' +
                 o.amount +
                 '</p></div>' +
-                (o.refund ? badge(o.refund) : btn('pick:' + o.id, 'Select')) +
+                '<span id="order-' +
+                esc(o.id) +
+                '">' +
+                (JSON.parse(sessionStorage.receipts || '{}')[o.id]
+                  ? badge(JSON.parse(sessionStorage.receipts)[o.id])
+                  : btn('pick:' + o.id, 'Select')) +
+                '</span>' +
                 '</div>'
             )
             .join('') +
@@ -406,18 +429,18 @@ export const views = {
         )
       )
     ),
-    ''
+    btn('freshCase', 'New sandbox', 'rotate-ccw')
   ],
   docs: (d) => [
-    'Use an OpenAI client with the gateway base URL and a team key.',
+    'Send requests with a team key. Both models share this HTTP interface.',
     grid(
       panel(
         'Chat completions',
         box(
           pre(
-            'from openai import OpenAI\nclient = OpenAI(base_url="' +
+            'const response = await fetch("' +
               location.origin +
-              '/v1", api_key=team_key)\nreply = client.chat.completions.create(\n  model="auto", messages=[{"role":"user","content":"Hello"}], stream=True\n)\nfor chunk in reply:\n  print(chunk.choices[0].delta.content or "", end="")'
+              '/v1/chat/completions", {\n  method: "POST",\n  headers: { Authorization: "Bearer " + teamKey, "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "auto", messages: [{role: "user", content: "Hello"}] })\n})\nconsole.log(await response.json())'
           ) + link('playground', 'Open playground')
         )
       ),
@@ -457,6 +480,12 @@ async function post(action, b) {
 const value = (id) => $(id).value
 const number = (id) => Number(value(id))
 export const actions = {
+  ...labActions,
+  async rematch() {
+    if (!admin()) return
+    return post('run', { name: 'refund-intent', dataset: 'support', a: 2, b: 3 })
+  },
+  samples,
   verify,
   login() {
     open(
@@ -632,11 +661,52 @@ export const actions = {
     $('preview').textContent = r.text
   },
   pick: (id) => ($('question').value = 'Please refund order ' + id + '.'),
+  freshCase() {
+    delete sessionStorage.caseId
+    delete sessionStorage.receipts
+    refresh()
+  },
   async refund() {
     $('steps').textContent = 'Checking order eligibility…'
     try {
-      const r = await api('/api/refund', { message: value('question') }, '')
+      const session = (sessionStorage.caseId ||= crypto.randomUUID())
+      const r = await api('/api/refund', { message: value('question'), session }, '')
+      const ids = r.steps.map((step) => step.trace).filter(Boolean)
+      await new Promise((resolve) => setTimeout(resolve, 140))
+      window.recentReceipts = (await api('/api/receipts', { ids }, '')).traces.map((t) => ({
+        ...t,
+        name: 'Refund desk'
+      }))
+      if (r.order.refund) {
+        const receipts = JSON.parse(sessionStorage.receipts || '{}')
+        receipts[r.order.id] = r.order.refund
+        sessionStorage.receipts = JSON.stringify(receipts)
+        if ($('order-' + r.order.id)) $('order-' + r.order.id).innerHTML = badge(r.order.refund, 'dot')
+      }
+      const verdict = {
+        issued: 'Refund issued',
+        already_refunded: 'Prior receipt retained',
+        manual_review: 'Needs review',
+        lookup_only: 'Lookup only',
+        pending: 'No payment recorded'
+      }
       $('steps').innerHTML =
+        '<div class="stack">' +
+        badge(verdict[r.resolution], r.order.refund ? 'dot' : 'warn') +
+        '<strong>' +
+        esc(r.order.id) +
+        ' · ₹' +
+        r.order.amount +
+        ' · ' +
+        esc(r.order.refund || 'No transfer') +
+        '</strong>' +
+        '<div class="muted">' +
+        r.elapsed +
+        ' ms · ' +
+        r.tokens +
+        ' tokens · ' +
+        money(r.cost) +
+        '</div></div>' +
         r.steps
           .map(
             (s, i) =>
@@ -644,13 +714,16 @@ export const actions = {
               (i + 1) +
               ' · ' +
               model(s.provider) +
-              '</strong><a href="#traces" class="link">' +
+              '</strong><button class="plain link" data-id="' +
+              esc(s.trace) +
+              '">' +
               esc(s.trace.slice(0, 8)) +
-              ' ↗</a></div>' +
+              ' ↗</button></div>' +
               s.tools.map((t) => '<h3>' + esc(t.name) + '</h3>' + pre(t.result)).join('') +
               '</div>'
           )
-          .join('') + pre(r.answer)
+          .join('') +
+        pre(r.answer)
     } catch (e) {
       $('steps').textContent = e.message
     }

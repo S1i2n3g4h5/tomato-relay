@@ -79,7 +79,7 @@ test('HTTP MCP handshakes and spend use a protected stateless endpoint', async (
 test('pinned tool completions stream through the alternate route during chaos', async () => {
   const key = (await create({ name: 'SSE tools' })).json.api_key
   const b = packet('Lookup T103', {
-    model: 'openai',
+    model: 'gemini',
     stream: true,
     tools: [
       {
@@ -93,11 +93,27 @@ test('pinned tool completions stream through the alternate route during chaos', 
   })
   const r = await fetch(app.root + '/v1/chat/completions', {
     method: 'POST',
-    headers: { ...headers(key), 'X-Tomato-Chaos': 'fail-provider=openai' },
+    headers: { ...headers(key), 'X-Tomato-Chaos': 'fail-provider=gemini' },
     body: JSON.stringify(b)
   })
   assert.equal(r.headers.get('x-tomato-provider'), 'groq')
   const raw = await r.text()
   assert.match(raw, /lookup_order/)
   assert.match(raw, /\[DONE\]/)
+})
+
+test('agent sandbox scopes receipts and protects lookup-only messages', async () => {
+  const session = crypto.randomUUID()
+  const ask = (message, s = session) => post('/api/refund', { session: s, message }, '')
+  const inquiry = await ask('Check whether T101 is eligible for a refund.')
+  assert.equal(inquiry.json.resolution, 'lookup_only')
+  assert.equal(inquiry.json.order.refund, null)
+  const eligible = await ask('Please refund T101')
+  assert.equal(eligible.json.resolution, 'issued')
+  assert.ok(eligible.json.cost > 0 && eligible.json.tokens > 0)
+  const again = (await ask('Please refund T101')).json
+  assert.equal(again.resolution, 'already_refunded')
+  assert.equal(again.order.refund, eligible.json.order.refund)
+  assert.equal((await ask('Please refund T102')).json.resolution, 'manual_review')
+  assert.equal((await ask('Please refund T101', crypto.randomUUID())).json.resolution, 'issued')
 })

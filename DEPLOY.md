@@ -7,7 +7,7 @@ The public challenge needs a persistent link through 31 January. Use one always-
 | Setting | Where it comes from | Used by |
 | --- | --- | --- |
 | GROQ_API_KEY | [Groq Console](https://console.groq.com/keys), with quota and model access | Gateway only |
-| OPENAI_API_KEY | [OpenAI project API keys](https://platform.openai.com/api-keys) with available billing and model access | Gateway only |
+| GEMINI_API_KEY | [Google AI Studio keys](https://aistudio.google.com/api-keys) with available billing and model access | Gateway only |
 | ADMIN_TOKEN | Local setup or a generated host secret | Workspace admin sign-in and MCP |
 | SERVICE_TOKEN | A second independently generated host secret | Internal calls from the agent and worker |
 | Public GitHub repository | New, empty, public repository created after unlock | Source review, CI and hosting |
@@ -87,3 +87,11 @@ For final judging, keep ENABLE_EVAL=true and both public endpoints accessible. T
 - Verify the judge has access to the dashboard, reference comparison, playground, service tools and traces in a clean session. The public view permits synthetic demonstrations. Keep policy writes private.
 - Read [WALKTHROUGH.md](WALKTHROUGH.md) and practice the failure and cache explanations. Confirm the contest's personal authorship and understanding declaration yourself. The form locks links when submitted.
 - Use [SUBMISSION.md](SUBMISSION.md) for a three-line draft. Leave the service running through the required date.
+
+## Provider preflight after the migration
+
+- Use GROQ_API_KEY and GEMINI_API_KEY in the host's secret panel. The Blueprint creates ADMIN_TOKEN and SERVICE_TOKEN. A deployment has its own ledger. Enable ENABLE_EVAL for the official grader.
+- Review GROQ_MODEL and GEMINI_MODEL against the two projects you will actually use. The validated defaults appear in .env.example. Keep volume data and credentials outside the public checkout. The embedding download in Docker verifies hashes during build.
+- Set a cost ceiling in the provider accounts and update the pricing constants in providers.js if your model pair has different rates. Sufficient headroom matters for the 24-sample eval job. A provider cooldown can delay completion or produce partial coverage.
+- After deploying, run the smoke probe and node scripts/wire.js with the same public HTTPS origin. On the target, open Routing lab, issue two streams and check the receipts. Open Evaluations and run the v1 and v2 reference matrix. For v2 and v3 use the administrator comparison.
+- The local environment has its own live ledger. Published workspaces seed version 1. Promotion belongs to each workspace. A Docker bind on localhost and a running desktop service are local execution targets. Use the persistent hosted service URL for judging.
