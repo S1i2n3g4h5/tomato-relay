@@ -10,10 +10,14 @@ The public challenge needs a persistent link through 31 January. Use one always-
 | GEMINI_API_KEY | [Google AI Studio keys](https://aistudio.google.com/api-keys) with available billing and model access | Gateway only |
 | ADMIN_TOKEN | Local setup or a generated host secret | Workspace admin sign-in and MCP |
 | SERVICE_TOKEN | A second independently generated host secret | Internal calls from the agent and worker |
-| Public GitHub repository | New, empty, public repository created after unlock | Source review, CI and hosting |
+| Public GitHub repository | Published source linked below | Source review, CI and hosting |
 | Hosting account | Render Blueprint with paid persistent disk or your own TLS-terminated Docker host | Public UI and HTTP contract |
 
 The local .env already has generated admin and service tokens after setup. Enter only the two provider keys there. Keep provider keys, administrator tokens, clipboard exports, SQLite, embeddings and logs out of version control. Use environment-mounted secrets for deployments. A team key minted by the public hook has a small allowance. An administrator token can edit budgets and revoke keys.
+
+### Capacity settings
+
+Use one gateway instance per local disk. Set MAX_IN_FLIGHT, TEAM_MAX_IN_FLIGHT and TRACE_CAPACITY as positive integers. Defaults are 96, 64 and 4096. Set lower values when upstream concurrency or RAM is limited. Keep GLOBAL_RPM and the INR cap aligned with actual project quotas. Allow 30 seconds for SIGTERM. In the administrator workspace, inspect Providers → Gateway capacity after a restart. Counters refer to the current process. Run npm run burst in a disposable sandbox to check overload and recovery with simulated traffic.
 
 ### Local credentialed run
 

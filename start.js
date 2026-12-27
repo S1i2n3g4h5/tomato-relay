@@ -69,13 +69,30 @@ transaction(() => {
     process.env.SERVICE_TOKEN.slice(0, 10)
   )
 })
-const children = []
+const children = new Map()
+function send(name, message) {
+  const child = children.get(name)
+  if (child?.connected)
+    child.send(message, (err) => {
+      if (err && !stopping) stop(1)
+    })
+}
+function terminate() {
+  for (const child of children.values()) child.kill()
+}
 let stopping = false
 function stop(code) {
   if (stopping) return
   stopping = true
-  for (const p of children) p.kill()
   process.exitCode = code
+  if (code) return terminate()
+  // IPC is ordered. The gateway's closing marker follows its last trace.
+  send('gateway', { drain: true })
+  setTimeout(() => {
+    console.error('Drain deadline exceeded')
+    process.exitCode = 1
+    terminate()
+  }, 25000).unref()
 }
 for (const service of ['traces', 'control', 'agent', 'runner', 'gateway']) {
   const env = { ...process.env }
@@ -91,12 +108,18 @@ for (const service of ['traces', 'control', 'agent', 'runner', 'gateway']) {
   if (service !== 'control') delete env.ADMIN_TOKEN
   if (!['control', 'agent', 'runner'].includes(service)) delete env.SERVICE_TOKEN
   const child = fork('./' + service + '.js', [], { env, execArgv: [] })
-  children.push(child)
-  child.on('exit', () => stop(1))
+  children.set(service, child)
+  child.on('exit', () => {
+    children.delete(service)
+    if (!stopping) stop(1)
+  })
   if (service === 'gateway')
     child.on('message', (row) => {
-      if (children[0].connected) children[0].send(row)
+      if (row.capacity) send('control', row)
+      else if (row.drained) terminate()
+      else send('traces', row)
     })
+  if (service === 'traces') child.on('message', (receipt) => send('gateway', receipt))
 }
 if (process.send) process.on('disconnect', () => stop(0))
 process.on('SIGINT', () => stop(0))

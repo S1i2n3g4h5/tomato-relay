@@ -40,6 +40,14 @@ For 1,000 input and 200 output tokens, estimated cost is â‚¹0.13760 on Groq or â
 
 The MCP handler implements a JSON-only subset of [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports). It supports initialize, notification acknowledgment, ping, tools/list and tools/call. POST uses an admin bearer and checks browser origins. The two tools operate on aggregate spend or failure metadata. GET returns 405. Use a client that accepts stateless JSON responses and explicit bearer headers.
 
+## Operating one host under load
+
+The [SQLite WAL concurrency model](https://www.sqlite.org/wal.html#concurrency) allows readers alongside one writer. [Render disk constraints](https://render.com/docs/disks#disk-limitations) tie the ledger to one instance. Count concurrency in one gateway until the ledger, rate windows and job claims can all coordinate across replicas. The burst experiment exercises overload handling on that topology. It cannot predict a provider account's quota.
+
+[HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4) identifies client-specific throttling. [HTTP 503](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4) signals temporary host overload. A team can reduce parallelism across its keys. A busy host needs callers to wait and spread retries. The test verifies the retry hint, recovery and charge records separately.
+
+[Node server.close](https://nodejs.org/api/http.html#serverclosecallback) stops acceptance. [Child-process IPC](https://nodejs.org/api/child_process.html#subprocesssendmessage-sendhandle-options-callback) reports transport progress. The application therefore sends its own confirmation after the trace transaction commits. Compare [Render shutdown behavior](https://render.com/docs/deploys#graceful-shutdown) with the configured stop window.
+
 ## Results to gather after publishing
 
 Run the public smoke workflow once with the deployed origin. For a refundable order, verify the new receipt and the model request IDs. Run the 24-case matrix and capture actual errors, exact-match totals and INR for each cell. Run a small shadow sample, record the primary and candidate latency difference, and turn mirroring off. Store live measurements separately from the supplied simulation benchmark. A successful /health only means the gateway initialized.

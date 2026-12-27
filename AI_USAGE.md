@@ -19,7 +19,8 @@ The project was built with assistance from Codex. The challenge permits AI tools
 
 Codex migrated the upstreams to Groq and Gemini and used one locally configured credential per provider. Live checks confirmed both routes. Truncated output prevented a cache fill in a first probe. A quota failure also triggered an alternate provider in an initial benchmark. Those observations led to a bounded prompt, strict target enforcement, cooldown handling and coverage reporting. Codex added the routing lab, trace evidence, prompt comparison drill-down and a session-scoped refund ledger. Live measurements are in docs/live.md.
 
-
 ### Release review
 
 The entrant requested a public GitHub repository, QA with fixes, and a subsequent research-only review. Codex coordinated these in sequence. The first publication used the four existing project commits after checking tracked file paths and credential exclusions. The release process rechecks real upstream configuration separately from offline CI and records any remaining public hosting requirements in DEPLOY.md.
+
+The QA pass added regressions for partial policy edits, cache eligibility, multipart text, empty tools, shadow routing, incomplete streams and usage reconciliation. A third, research-only agent reviewed single-host constraints after publication and QA. Codex implemented admission caps, commit receipts, drain behavior, aggregate reuse and the dashboard capacity panel. The 50-stream and 500-request experiments used isolated fixtures. Their provider and client timing boundaries are documented in README.md.

@@ -66,6 +66,13 @@ This deliberately sacrifices recall. A narrow vocabulary and a finite list of ri
 
 The dashboard is a public challenge view. It exposes sanitized traces, aggregates, prompt examples and test cases. The admin bearer protects mutations, full policy configuration, key controls and MCP. Team keys only authorize model endpoints. The viewer can mint short-budget eval keys when enabled. Filtered patterns cover common Indian identifiers and Devanagari digits. Pattern detection misses obfuscation and context-dependent personal information. Avoid real customer data in this public demo.
 
+## Capacity and shutdown
+
+- **Admission.** One gateway process owns the counters. It authenticates the key and checks the team ID across all active keys before incrementing RPM, computing an embedding or reserving money. TEAM_MAX_IN_FLIGHT defaults to 64. MAX_IN_FLIGHT defaults to 96. A busy team receives HTTP 429 and a busy host receives HTTP 503. Both send Retry-After of one second. Wait at least that long and add jitter. A stream holds its slot through retries, repair and fallback. The finally block releases it on every exit.
+- **Trace capacity.** Each chat handler reserves one of 4,096 slots before dispatch. A slot includes work in progress, supervisor IPC and pending writes. The trace process returns the batch count only after the transaction commits. At saturation a new call receives HTTP 503 with trace_backlog before spending money. Those refusals have a counter only. A blocked writer can therefore pause new dispatch without an unbounded queue.
+- **Stop.** SIGTERM or supervisor disconnect closes the HTTP listener. Existing calls settle, then the gateway waits for every trace commit receipt. A 25-second deadline forces termination with a failing exit code. Compose grants 30 seconds. A forced exit can lose uncommitted metadata. The shutdown test observes a real hold before requesting a drain, reads the SSE terminator and reopens the ledger state after exit.
+- **Dashboard.** Aggregate series are reused for one second for each of three supported ranges. The asOf field identifies the aggregation time. Traces, keys, authorization, policies and jobs are read on each request. Capacity is an admin-only sample sent once a second. Counters reset at process startup.
+
 ## Where it breaks at 10× traffic
 
 | Likely constraint | Evidence to collect | Next change |
@@ -73,8 +80,8 @@ The dashboard is a public challenge view. It exposes sanitized traces, aggregate
 | Vendor throttles and sustained connections | 429s, retries, TTFT and open probes by provider | Contract more upstream capacity, add admission queues and a fixed retry budget. |
 | One SQLite writer | Lock wait, hold age and WAL size | Put atomic holds and charge reconciliation in Postgres. Add request-ID uniqueness to a durable settlement journal. |
 | CPU and linear similarity search | Embedding p95 and rows scanned per hit | Run batched inference outside the event loop and use a tenant-filtered ANN index followed by the same guard checks. |
-| Process memory | Per-key windows, shadow lag and IPC backlog | Move rolling windows into centralized atomic storage, add bounded backpressure, and use a durable broker with deduplicating consumers. |
-| Dashboard queries | Rows in range, query time and trace lag | Preaggregate time buckets. Store full analytical events separately from transactional writes. |
+| Process memory | Per-key windows, shadow lag and IPC backlog | Move rolling windows into centralized atomic storage, replace process-local trace credits with a durable broker with deduplicating consumers. |
+| Dashboard queries | Rows in range, query time and trace lag | Replace one-second summary reuse with preaggregated time buckets. Store full analytical events separately from transactional writes. |
 
 The deployed topology assumes one replica with a durable local filesystem. SQLite WAL coordinates processes on one host. Multiple replicas would each see independent circuit state, RPM windows and evaluation workers, and a network-mounted SQLite file would break the local-lock assumption. A crash between upstream completion and settlement may leave vendor usage outside the ledger. The diagnostic queue favors availability over guaranteed delivery.
 
@@ -83,6 +90,7 @@ The deployed topology assumes one replica with a durable local filesystem. SQLit
 | Module | Responsibility |
 | --- | --- |
 | start.js, db.js | Supervisor, environment checks, seed records, prepared statements, SQL transactions |
+| capacity.js | Team and host concurrency, trace credits and process counters |
 | gateway.js | Contract, rate admission, holds, schema repair, SSE, response and trace lifecycle |
 | providers.js | Route ranking, billing rates, upstream HTTP and SSE, circuit states and explicit simulation |
 | privacy.js | Language normalization, redaction, topic enforcement and similarity search |

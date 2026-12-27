@@ -1,7 +1,7 @@
 import { run, transaction } from './db.js'
 const queue = []
 process.on('message', (row) => queue.push(row))
-setInterval(() => {
+function flush() {
   if (!queue.length) return
   const batch = queue.splice(0, 256)
   transaction(() => {
@@ -22,7 +22,9 @@ setInterval(() => {
         JSON.stringify(t.detail)
       )
   })
-}, 40)
+  process.send({ committed: batch.length })
+}
+setInterval(flush, 40)
 setInterval(() => {
   run('DELETE FROM cache WHERE expires<=?', Date.now())
   run('DELETE FROM holds WHERE ts<?', Date.now() - 600000)

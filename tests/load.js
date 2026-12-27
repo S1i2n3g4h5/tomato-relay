@@ -48,8 +48,13 @@ try {
   const started = performance.now()
   const samples = await Promise.all(Array.from({ length: 50 }, (_, i) => stream(i)))
   const wall = performance.now() - started
-  await sleep(250)
-  const stats = await (await fetch(root + '/api/snapshot', { headers: headers(admin) })).json()
+  let stats
+  for (let attempt = 0; attempt < 100; attempt++) {
+    await sleep(50)
+    stats = await (await fetch(root + '/api/snapshot', { headers: headers(admin) })).json()
+    const recorded = new Set(stats.traces.map((t) => t.id))
+    if (samples.every((s) => recorded.has(s.id))) break
+  }
   const server = []
   const overhead = samples.map((s) => {
     const trace = stats.traces.find((t) => t.id === s.id)

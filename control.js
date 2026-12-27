@@ -63,10 +63,17 @@ function yesterday() {
     end
   )
 }
-app.get('/api/snapshot', (req, res) => {
-  const admin = isAdmin(req)
-  const span = { '1h': 3600000, '24h': 86400000, '7d': 604800000 }[req.query.range] || 86400000
-  const since = Date.now() - span
+let capacity
+process.on('message', (message) => {
+  if (message.capacity) capacity = message.capacity
+})
+
+// Only three numeric time ranges are accepted. Never cache bearer-specific data.
+const summaries = new Map()
+function summarize(span, asOf) {
+  const cached = summaries.get(span)
+  if (cached && asOf - cached.asOf < 1000) return cached
+  const since = asOf - span
   const rows = all(
     "SELECT ts,team,status,provider,ms,cost,tokens,hit,fallback,json_extract(detail,'$.arm') AS arm,json_extract(detail,'$.attempts') AS attempts,json_extract(detail,'$.chaos') AS chaos FROM traces WHERE ts>=? ORDER BY ts DESC LIMIT 50000",
     since
@@ -121,9 +128,38 @@ app.get('/api/snapshot', (req, res) => {
       })
     }
   }
+  const summary = {
+    asOf,
+    metrics: metrics(rows),
+    attemptsByProvider: groups(upstream, 'provider'),
+    drills,
+    buckets,
+    teamMetrics: groups(rows, 'team'),
+    arms: groups(
+      rows.filter((r) => r.arm),
+      'arm'
+    ),
+    byProvider: groups(
+      rows.filter((r) => r.provider),
+      'provider'
+    )
+  }
+  summaries.set(span, summary)
+  return summary
+}
+app.get('/api/snapshot', (req, res) => {
+  const admin = isAdmin(req)
+  const span =
+    new Map([
+      ['1h', 3600000],
+      ['7d', 604800000]
+    ]).get(req.query.range) || 86400000
+  const now = Date.now()
+  const since = now - span
+  const { teamMetrics, ...summary } = summarize(span, now)
   const teams = all("SELECT * FROM teams WHERE name NOT LIKE 'Eval %' ORDER BY id LIMIT 100")
   const names = Object.fromEntries(teams.map((t) => [t.id, t.name]))
-  const byTeam = groups(rows, 'team').map((t) => ({
+  const byTeam = teamMetrics.map((t) => ({
     ...t,
     name: names[t.name] || 'Eval ' + (t.name === 'null' ? '· anonymous' : t.name)
   }))
@@ -140,19 +176,9 @@ app.get('/api/snapshot', (req, res) => {
     admin,
     demo,
     enabled: process.env.ENABLE_EVAL === 'true',
-    metrics: metrics(rows),
-    attemptsByProvider: groups(upstream, 'provider'),
-    drills,
-    buckets,
+    ...summary,
+    capacity: admin ? capacity : undefined,
     byTeam,
-    arms: groups(
-      rows.filter((r) => r.arm),
-      'arm'
-    ),
-    byProvider: groups(
-      rows.filter((r) => r.provider),
-      'provider'
-    ),
     traces,
     teams: admin
       ? teams

@@ -24,17 +24,21 @@ export async function sandbox(port, overrides = {}) {
   }
   const child = fork('./start.js', ['--demo'], { env })
   const root = 'http://127.0.0.1:' + port
-  async function close() {
+  async function stop() {
     if (child.connected) {
       const end = once(child, 'exit')
       child.disconnect()
-      await end
+      const [code] = await end
+      if (code !== 0) throw Error('Unclean exit: ' + code)
     }
+  }
+  async function close() {
+    await stop()
     await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   }
   for (let n = 0; n < 180; n++) {
     try {
-      if ((await fetch(root + '/api/snapshot')).ok) return { root, close }
+      if ((await fetch(root + '/api/snapshot')).ok) return { root, close, dir, stop }
     } catch {}
     if (child.exitCode !== null) break
     await sleep(100)

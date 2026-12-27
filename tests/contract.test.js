@@ -183,7 +183,7 @@ test('A/B arm reporting and shadow result', async () => {
   const trace = await waitFor((d) => d.traces.find((t) => t.id === job.result.trace))
   assert.equal(trace.detail.pinOnly, true)
   assert.equal(job.result.status, 200)
-  assert.ok((await snapshot()).arms.some((a) => a.name === 'B'))
+  await waitFor((d) => d.arms.some((a) => a.name === 'B'))
 })
 test('updating a routing policy preserves previously configured topic and spend limits', async () => {
   const create = await request(

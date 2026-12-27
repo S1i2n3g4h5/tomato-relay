@@ -128,6 +128,36 @@ export const views = {
       )
     ) +
       '<br>' +
+      (d.capacity
+        ? panel(
+            'Gateway capacity',
+            table(
+              [
+                'Active requests',
+                'Peak',
+                'Team limit',
+                'Team 429s',
+                'Host 503s',
+                'Pending traces',
+                'Committed traces',
+                'Trace 503s'
+              ],
+              [
+                [
+                  d.capacity.running + ' / ' + d.capacity.globalLimit,
+                  fmt(d.capacity.peak),
+                  fmt(d.capacity.teamLimit),
+                  fmt(d.capacity.teamBusy),
+                  fmt(d.capacity.gatewayBusy),
+                  d.capacity.outstanding + ' / ' + d.capacity.traceLimit,
+                  fmt(d.capacity.committed),
+                  fmt(d.capacity.traceBusy)
+                ]
+              ]
+            ),
+            badge('Since startup', 'pale')
+          ) + '<br>'
+        : '') +
       panel(
         'Upstream attempts',
         table(

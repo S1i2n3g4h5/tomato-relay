@@ -1,3 +1,4 @@
+import { beginTrace, acknowledge, acquire, release, capacity } from './capacity.js'
 import express from 'express'
 import http from 'node:http'
 import { once } from 'node:events'
@@ -189,6 +190,10 @@ function adapt(req) {
   return body
 }
 app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, res, next) => {
+  if (!beginTrace()) {
+    res.set('Retry-After', '1')
+    return next(Object.assign(new Error('trace_backlog'), { status: 503, code: 'trace_backlog' }))
+  }
   const t = {
     id: randomUUID(),
     ts: Date.now(),
@@ -209,11 +214,14 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
   })
   res.set('X-Request-Id', t.id)
   let held = false
+  let admitted = false
   const elapsed = () => Math.round((performance.now() - start) * 10) / 10
   try {
     const team = auth(req)
     check(team, 'invalid_api_key', 401)
     t.team = team.id
+    acquire(team.id)
+    admitted = true
     limit(team.hash, team.rpm)
     res.set('X-RateLimit-Remaining-Requests', String(team.rpm - limits.get(team.hash).length))
     check(team.spent < team.budget, 'budget_exceeded', 429)
@@ -369,6 +377,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
     t.status = e.status || 500
     t.detail.error = e.status ? e.code : 'internal'
     if (t.status === 429) res.set('Retry-After', '60')
+    if (['gateway_busy', 'team_concurrency_exceeded'].includes(e.code)) res.set('Retry-After', '1')
     if (t.status === 503 && t.detail.pinOnly) {
       const c = circuits[t.detail.route[0]]
       if (c?.until > Date.now()) res.set('Retry-After', String(Math.ceil((c.until - Date.now()) / 1000)))
@@ -380,6 +389,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
       next(e)
     }
   } finally {
+    if (admitted) release(t.team)
     if (held) settle(t)
     t.ms = Math.round((performance.now() - start) * 10) / 10
     process.send?.(t)
@@ -410,8 +420,32 @@ app.use((req, res) => {
 })
 app.use(errors)
 await loadEncoder()
-app.listen(Number(process.env.PORT || 8080), process.env.BIND, () =>
+const server = app.listen(Number(process.env.PORT || 8080), process.env.BIND, () =>
   console.log(
     'Tomato Relay · http://localhost:' + (process.env.PORT || 8080) + ' · ' + (demo ? 'simulation' : 'live')
   )
 )
+
+let draining = false
+let closed = false
+function finishDrain() {
+  // An aborted connection can close before its provider call has settled.
+  if (closed && capacity().outstanding === 0) process.send({ drained: true })
+}
+function report() {
+  if (process.connected) process.send({ capacity: capacity() })
+}
+setInterval(report, 1000).unref()
+process.on('message', (message) => {
+  if (message.committed) {
+    acknowledge(message.committed)
+    finishDrain()
+  }
+  if (message.drain && !draining) {
+    draining = true
+    server.close(() => {
+      closed = true
+      finishDrain()
+    })
+  }
+})

@@ -17,3 +17,4 @@ jobs:
       - run: docker build -t tomato-ci .
       - run: docker run --rm --init tomato-ci npm test
       - run: docker run --rm --init tomato-ci npm run load
+      - run: docker run --rm --init tomato-ci npm run burst

@@ -145,6 +145,7 @@ The [verification record](docs/verification.md) includes the container, browser 
 ```sh
 npm test
 npm run load
+npm run burst
 npm run smoke -- http://127.0.0.1:8080 --simulation
 # With both keys in the host and a live server running
 node scripts/wire.js http://127.0.0.1:8081
@@ -152,22 +153,35 @@ node scripts/wire.js http://127.0.0.1:8081
 
 The suite uses isolated temporary databases. HTTP adapter tests supply synthetic upstream responses including fragmented SSE, timeouts, throttling, a broken stream and a half-open circuit. The separate live workflow exercises the external service URL.
 
-Docker Linux, Node 24.24.0, 50 warmed connections followed by **50 simultaneous streams**, 50 completed in 278 ms. The deterministic fixture waits 100 ms then emits text deltas. One run on the development workstation produced these timings in milliseconds.
+### 50 concurrent streams
 
-| Interval | p50 | p95 | p99 |
+Linux Docker, Node 24.24.0. After warming 50 connections, **50 of 50 streams completed in 267 ms**. The simulated provider waits 100 ms then emits SSE deltas. Each stream must contain usage and a terminal marker. The harness matches each timed request to its persisted trace.
+
+| Interval (ms) | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: |
-| Gateway handler minus provider interval | 1.10 | 3.00 | 5.80 |
-| Client elapsed minus provider interval | 41.38 | 65.36 | 67.06 |
-| Client time to first event | 144.89 | 181.95 | 182.15 |
-| Client to final event | 229.78 | 268.43 | 268.86 |
+| Gateway handler minus provider interval | 1.30 | 2.30 | 4.10 |
+| Client elapsed minus provider interval | 45.88 | 80.47 | 84.93 |
+| Client time to first event | 150.03 | 194.39 | 194.44 |
+| Client to final event | 225.08 | 258.77 | 258.88 |
 
-The gateway timer starts after Express parses JSON. The excluded interval starts at provider dispatch and includes reading, parsing and forwarding its stream. The client-side measure includes connection scheduling, queueing, parsing and transport. Only the handler measure met the 50 ms target on this run. Rerun before citing a result on another machine. No external model quota was spent on the load test.
+The handler timer begins after JSON parsing. The provider interval covers dispatch, stream parsing and forwarding. Only the handler measure met the 50 ms p95 target on this run. The client also sees queueing, scheduling and transport. Both measures subtract the same interval for each individual request before calculating percentiles.
 
-A repeat run on the migrated Linux image completed 50/50 in 254 ms. Handler p95 after the adapter interval was 1.4 ms. Client elapsed minus the same interval was 58.13 ms at p95. Connection queueing is still visible. These two measurements use the same simulated load driver. The live comparison in Routing lab measures the two network calls separately.
+### 500 streams across 40 teams
+
+Run **npm run burst** on a fresh temporary ledger. The Linux Docker run used simulated providers with a 350 ms delay, sparse embeddings, no cache reuse and a 96-request host limit. A burst creates 500 client requests immediately. A second phase keeps 50 active at a time while ten dashboard viewers make 100 reads.
+
+| Arrival pattern | Completed | Retryable 503 | Completion p95 | Wall time |
+| --- | ---: | ---: | ---: | ---: |
+| All at once | 118/500 | 382 | 1,594 ms | 1,859 ms |
+| Pool of 50 | 500/500 | 0 | 510 ms | 4,308 ms |
+
+The gateway peaked at 96 active calls. Rejected requests took 986 ms at p95 including client connection scheduling. They consumed zero tokens and cost ₹0. A probe after one second returned HTTP 200. Dashboard reads took 58 ms at p95. The test matched all **1,001 request IDs** to their recorded status and checked that no budget holds remained. The exact split depends on scheduling. Live RPM, provider quotas and model latency apply separately.
+
+Open **Providers → Gateway capacity** as an administrator to see current and peak concurrency, retry counts by cause, and pending and committed traces. See [capacity and shutdown](ARCHITECTURE.md#capacity-and-shutdown) for the exact limits and failure modes.
 
 ## Evidence and limits
 
-- The isolated test suite passed 21 checks. Both live adapters also passed eleven browser checks, pinned function selection, SSE failure recovery, schema validation and streamed tool arguments. A second smoke probe passed against the production Docker image. Public hosting is pending.
+- The isolated test suite passed 29 checks. Both live adapters also passed eleven browser checks, pinned function selection, SSE failure recovery, schema validation and streamed tool arguments. A second smoke probe passed against the production Docker image. Public hosting is pending.
 - Cost is a configurable INR conversion of reported usage and configured list rates. Missing usage on an interrupted stream is marked estimated. Model overrides need an accompanying price review in providers.js.
 - One host and one durable disk. RPM and circuit state reset on restart. Dashboard rollups use up to the most recent 50,000 traces and show the latest 100 rows. A hard process loss can drop queued trace metadata.
 - The public evaluator can mint capped keys and view team metrics and built-in examples. Use synthetic prompts and mock orders. Keep all admin credentials in the local environment or host settings.

@@ -2,6 +2,7 @@ services:
   relay:
     build: .
     init: true
+    stop_grace_period: 30s
     restart: unless-stopped
     env_file: .env
     environment:
