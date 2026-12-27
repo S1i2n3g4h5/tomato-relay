@@ -1,4 +1,5 @@
-import { all, hash, run, check } from './db.js'
+import { readHot, writeHot } from './hot-cache.js'
+import { one, all, hash, run, check } from './db.js'
 const digits = '०१२३४५६७८९'
 export const normalize = (s) =>
   s
@@ -122,6 +123,20 @@ export async function lookup(body, team, route, skip) {
   const tokens = words(q)
   if (!tokens.length) return {}
   const scope = hash(JSON.stringify([team.id, route, rest, team.topics, team.ttl, !!encoder]))
+  const key = 'tomato:' + process.env.CACHE_EPOCH + ':' + hash(JSON.stringify([scope, team.threshold, q]))
+  const exact = await readHot(key)
+  if (exact) return { answer: exact, score: 1, layer: 'redis' }
+  const direct = one(
+    'SELECT answer,expires FROM cache WHERE scope=? AND question=? AND expires>?',
+    scope,
+    q,
+    Date.now()
+  )
+  if (direct) {
+    const answer = JSON.parse(direct.answer)
+    await writeHot(key, answer, direct.expires)
+    return { answer, score: 1, layer: 'sqlite-exact' }
+  }
   const v = await vector(q, tokens)
   const rows = all(
     'SELECT * FROM cache WHERE scope=? AND expires>? ORDER BY expires DESC LIMIT 100',
@@ -144,21 +159,25 @@ export async function lookup(body, team, route, skip) {
   return {
     score,
     answer,
-    save(result) {
+    layer: answer ? 'semantic' : 'miss',
+    async save(result) {
       if (
         result.message.content &&
         result.finish === 'stop' &&
         !result.message.tool_calls &&
         !JSON.stringify(result).match(/\[(PHONE|EMAIL|PAN|AADHAAR)\]/)
-      )
+      ) {
+        const expires = Date.now() + team.ttl * 1000
         run(
           'INSERT OR REPLACE INTO cache VALUES(?,?,?,?,?)',
           scope,
           q,
           JSON.stringify(v),
           JSON.stringify(result),
-          Date.now() + team.ttl * 1000
+          expires
         )
+        await writeHot(key, result, expires)
+      }
     }
   }
 }

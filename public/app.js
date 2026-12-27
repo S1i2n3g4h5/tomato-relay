@@ -9,6 +9,7 @@ const nav = {
   Monitor: [
     ['overview', 'Overview', 'layout-dashboard'],
     ['traces', 'Traces', 'activity'],
+    ['scale', 'Capacity', 'layers'],
     ['providers', 'Providers', 'waypoints'],
     ['spend', 'Spend', 'wallet']
   ],
@@ -409,9 +410,10 @@ export function traces(rows) {
 function timeline(t) {
   const d = t.detail
   const steps = [
+    ['Worker ' + (d.worker || 1) + ' queue', d.queueMs],
     ['Key and limits', d.admittedMs],
     ['Guardrails' + (d.redacted ? ' · PII removed' : ''), d.guardedMs],
-    [t.hit ? 'Semantic hit' : 'Cache decision', d.cacheMs],
+    [t.hit ? 'Cache · ' + esc(d.cacheLayer || 'hit') : 'Cache decision', d.cacheMs],
     ['First provider event', d.ttft],
     ['Ledger settled', d.settledMs],
     ['HTTP complete', t.ms]

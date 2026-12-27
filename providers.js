@@ -110,7 +110,7 @@ async function* simulate(body, p) {
     created: Math.floor(Date.now() / 1000),
     model: p.model
   }
-  await sleep(Number(env.FIXTURE_DELAY || 12))
+  await sleep(Number(body.fixtureDelay || env.FIXTURE_DELAY || 12))
   if (!body.stream) {
     const message = { role: 'assistant', content: tool ? null : answer }
     if (tool) {

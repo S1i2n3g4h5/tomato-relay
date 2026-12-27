@@ -1,0 +1,19 @@
+# Overlay for the same single SQLite host. Keep Redis off published host ports.
+services:
+  relay:
+    environment:
+      GATEWAY_WORKERS: "2"
+      REDIS_URL: redis://hot-cache:6379/0
+    depends_on:
+      hot-cache:
+        condition: service_healthy
+  hot-cache:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 6
+    mem_limit: 128m

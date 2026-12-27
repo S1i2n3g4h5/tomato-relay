@@ -24,3 +24,7 @@ Codex migrated the upstreams to Groq and Gemini and used one locally configured 
 The entrant requested a public GitHub repository, QA with fixes, and a subsequent research-only review. Codex coordinated these in sequence. The first publication used the four existing project commits after checking tracked file paths and credential exclusions. The release process rechecks real upstream configuration separately from offline CI and records any remaining public hosting requirements in DEPLOY.md.
 
 The QA pass added regressions for partial policy edits, cache eligibility, multipart text, empty tools, shadow routing, incomplete streams and usage reconciliation. A third, research-only agent reviewed single-host constraints after publication and QA. Codex implemented admission caps, commit receipts, drain behavior, aggregate reuse and the dashboard capacity panel. The 50-stream and 500-request experiments used isolated fixtures. Their provider and client timing boundaries are documented in README.md.
+
+### Gateway pool and capacity review
+
+Codex implemented a multi-process gateway, shared admission, bounded per-team queues, optional Redis exact reuse, SQLite fallback and a browser-driven simulated streaming drill. The benchmarks in public/measurements.js came from isolated Docker runs. The drill uses temporary keys and the running simulator. Both avoid external inference. Tests cover shared RPM and wallet races, cancellation, expiry, key revocation and Redis behavior.

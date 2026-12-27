@@ -3,7 +3,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 const agent = new http.Agent({ keepAlive: true, maxSockets: 50, maxFreeSockets: 50 })
-const { root, close } = await sandbox(17480, { FIXTURE_DELAY: '100', EMBED_PATH: '' })
+const { root, close } = await sandbox(17480, {
+  GATEWAY_WORKERS: process.env.BURST_WORKERS || '1',
+  FIXTURE_DELAY: '100',
+  EMBED_PATH: ''
+})
 const percentile = (values, fraction) =>
   [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1]
 async function stream(i) {

@@ -6,6 +6,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      GATEWAY_WORKERS: ${GATEWAY_WORKERS:-1}
+      REDIS_URL: ${REDIS_URL:-}
       DATA_DIR: /app/data
       EMBED_PATH: /app/mini
       PORT: "8080"

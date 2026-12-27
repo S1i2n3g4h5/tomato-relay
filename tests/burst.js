@@ -5,7 +5,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { sandbox, admin, headers, packet } from './harness.js'
 
 const fixtureMs = 350
+const shed = process.argv.includes('--shed')
+const workers = Number(process.env.BURST_WORKERS || 2)
 const { root, dir, close } = await sandbox(17880, {
+  GATEWAY_WORKERS: String(workers),
+  QUEUE_CAPACITY: shed ? '0' : '512',
+  TEAM_QUEUE_CAPACITY: '32',
+  QUEUE_TIMEOUT_MS: '12000',
   FIXTURE_DELAY: String(fixtureMs),
   EMBED_PATH: '',
   MAX_IN_FLIGHT: '96',
@@ -35,7 +41,13 @@ async function chat(i) {
     assert.equal(JSON.parse(body).error.message, 'gateway_busy')
     assert.equal(res.headers.get('retry-after'), '1')
   }
-  return { id: res.headers.get('x-request-id'), status: res.status, ms }
+  return {
+    id: res.headers.get('x-request-id'),
+    status: res.status,
+    ms,
+    worker: res.headers.get('x-relay-worker'),
+    wait: Number(res.headers.get('x-relay-queue-ms') || 0)
+  }
 }
 
 try {
@@ -53,7 +65,11 @@ try {
   const wall = Math.round(performance.now() - start)
   const completed = results.filter((r) => r.status === 200)
   const rejected = results.filter((r) => r.status === 503)
-  assert.ok(completed.length && rejected.length)
+  if (shed) assert.ok(completed.length && rejected.length)
+  else assert.equal(completed.length, 500)
+  const distribution = Object.groupBy(results, (r) => r.worker)
+  assert.equal(Object.keys(distribution).length, workers)
+
   await sleep(1000)
   const recovery = await chat(500)
   assert.equal(recovery.status, 200)
@@ -98,11 +114,23 @@ try {
   assert.equal(db.prepare('SELECT count(*) AS n FROM holds').get().n, 0)
   const { capacity } = await (await fetch(root + '/api/snapshot', { headers: headers(admin) })).json()
   assert.ok(capacity.peak <= 96)
+  if (!shed) {
+    assert.ok(capacity.queued > 0)
+    assert.ok(capacity.maxDepth > 0)
+  }
+  assert.equal(capacity.waiting, 0)
+  assert.equal(capacity.workers, workers)
+  assert.ok(capacity.maxDepth <= capacity.queueLimit)
   console.log(
     JSON.stringify(
       {
         simulated: true,
         fixture_ms: fixtureMs,
+        mode: shed ? 'shed' : 'fair-queue',
+        by_worker: Object.fromEntries(Object.entries(distribution).map(([key, rows]) => [key, rows.length])),
+        queue_p95_ms: p95(results.map((r) => r.wait)),
+        queued: capacity.queued,
+        queue_peak: capacity.maxDepth,
         teams: keys.length,
         burst: results.length,
         wall_ms: wall,
@@ -110,7 +138,7 @@ try {
         completed: completed.length,
         completed_p95_ms: p95(completed.map((r) => r.ms)),
         rejected_503: rejected.length,
-        rejected_p95_ms: p95(rejected.map((r) => r.ms)),
+        rejected_p95_ms: rejected.length ? p95(rejected.map((r) => r.ms)) : null,
         recovery_status: recovery.status,
         paced_concurrency: 50,
         paced_completed: paced.length,

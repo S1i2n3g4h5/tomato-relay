@@ -155,33 +155,43 @@ The suite uses isolated temporary databases. HTTP adapter tests supply synthetic
 
 ### 50 concurrent streams
 
-Linux Docker, Node 24.24.0. After warming 50 connections, **50 of 50 streams completed in 267 ms**. The simulated provider waits 100 ms then emits SSE deltas. Each stream must contain usage and a terminal marker. The harness matches each timed request to its persisted trace.
+Docker on Linux with Node 24, 50 warmed connections, 100 ms simulation delay. All **50 streams completed in 256 ms**. Each stream must supply usage and a terminal event. The driver joins every request to its persisted trace.
 
 | Interval (ms) | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: |
-| Gateway handler minus provider interval | 1.30 | 2.30 | 4.10 |
-| Client elapsed minus provider interval | 45.88 | 80.47 | 84.93 |
-| Client time to first event | 150.03 | 194.39 | 194.44 |
-| Client to final event | 225.08 | 258.77 | 258.88 |
+| Gateway handler minus provider | 14.00 | 23.20 | 26.50 |
+| Client elapsed minus provider | 33.67 | 51.79 | 52.32 |
+| Client to first SSE event | 136.49 | 161.00 | 161.25 |
+| Client to final event | 219.28 | 248.05 | 249.05 |
 
-The handler timer begins after JSON parsing. The provider interval covers dispatch, stream parsing and forwarding. Only the handler measure met the 50 ms p95 target on this run. The client also sees queueing, scheduling and transport. Both measures subtract the same interval for each individual request before calculating percentiles.
+The handler starts after JSON parsing. Provider time includes dispatch, parsing and stream forwarding. The handler met the 50 ms p95 threshold. Client overhead includes transport and scheduling and exceeded it by 1.79 ms. Both calculations subtract each request’s own provider interval.
 
 ### 500 streams across 40 teams
 
-Run **npm run burst** on a fresh temporary ledger. The Linux Docker run used simulated providers with a 350 ms delay, sparse embeddings, no cache reuse and a 96-request host limit. A burst creates 500 client requests immediately. A second phase keeps 50 active at a time while ten dashboard viewers make 100 reads.
+Run **npm run burst:shed** and **npm run burst**. Each command starts an isolated temporary sandbox with two HTTP workers, a shared ceiling of 96 active calls and a simulated 350 ms upstream. Each burst launches 500 client requests immediately. The teams bypass reuse. These runs disable external networking and provider quotas.
 
-| Arrival pattern | Completed | Retryable 503 | Completion p95 | Wall time |
+| Admission | Completed | Retryable 503 | Completed p95 | Wall time |
 | --- | ---: | ---: | ---: | ---: |
-| All at once | 118/500 | 382 | 1,594 ms | 1,859 ms |
-| Pool of 50 | 500/500 | 0 | 510 ms | 4,308 ms |
+| Reject at capacity | 165/500 | 335 | 1,224 ms | 1,494 ms |
+| Round-robin team queue | 500/500 | 0 | 2,475 ms | 2,867 ms |
 
-The gateway peaked at 96 active calls. Rejected requests took 986 ms at p95 including client connection scheduling. They consumed zero tokens and cost ₹0. A probe after one second returned HTTP 200. Dashboard reads took 58 ms at p95. The test matched all **1,001 request IDs** to their recorded status and checked that no budget holds remained. The exact split depends on scheduling. Live RPM, provider quotas and model latency apply separately.
+Queueing exchanged immediate rejection for higher latency. The two workers handled 258 and 242 requests. The queue peaked at 404 and wait p95 was 1,537 ms. A recovery probe returned 200. A second phase completed 500/500 calls at 50 concurrent while 10 dashboard viewers made 100 reads. Each run reconciled 1,001 trace IDs, zero spend on refusals and zero outstanding holds. Results vary with scheduling. See [recorded runs](public/measurements.js).
 
-Open **Providers → Gateway capacity** as an administrator to see current and peak concurrency, retry counts by cause, and pending and committed traces. See [capacity and shutdown](ARCHITECTURE.md#capacity-and-shutdown) for the exact limits and failure modes.
+### Try the scale demo
+
+Open **Capacity → Run 144 streams** in the local administrator simulation. Three temporary team keys call the actual streaming API against a 700 ms model fixture. Inspect worker distribution, queue delay and receipts in Traces. Live mode shows recorded comparisons and omits the drill endpoint.
+
+Set **GATEWAY_WORKERS=2** to distribute new connections across two gateway processes. For a local Redis cache alongside those workers, run:
+
+~~~sh
+docker compose -f compose.yaml -f compose.scale.yaml up -d --build
+~~~
+
+The overlay starts a private, memory-limited Redis instance. Default Compose uses one gateway and persistent SQLite. The pool shares budgets, concurrency and rate limits on a single machine. [Design and trade-offs](ARCHITECTURE.md#gateway-pool).
 
 ## Evidence and limits
 
-- The isolated test suite passed 29 checks. Both live adapters also passed eleven browser checks, pinned function selection, SSE failure recovery, schema validation and streamed tool arguments. A second smoke probe passed against the production Docker image. Public hosting is pending.
+- The isolated test suite passed 34 checks. Both live adapters also passed eleven browser checks, pinned function selection, SSE failure recovery, schema validation and streamed tool arguments. A second smoke probe passed against the production Docker image. Public hosting is pending.
 - Cost is a configurable INR conversion of reported usage and configured list rates. Missing usage on an interrupted stream is marked estimated. Model overrides need an accompanying price review in providers.js.
 - One host and one durable disk. RPM and circuit state reset on restart. Dashboard rollups use up to the most recent 50,000 traces and show the latest 100 rows. A hard process loss can drop queued trace metadata.
 - The public evaluator can mint capped keys and view team metrics and built-in examples. Use synthetic prompts and mock orders. Keep all admin credentials in the local environment or host settings.

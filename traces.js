@@ -22,7 +22,12 @@ function flush() {
         JSON.stringify(t.detail)
       )
   })
-  process.send({ committed: batch.length })
+  const receipts = {}
+  for (const t of batch) {
+    const worker = t.detail.worker
+    receipts[worker] = (receipts[worker] || 0) + 1
+  }
+  process.send({ receipts })
 }
 setInterval(flush, 40)
 setInterval(() => {

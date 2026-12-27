@@ -18,6 +18,7 @@ test('trace credits stay bounded until a commit receipt arrives', () => {
 
 test('team and host overload reject before billing, then recover', async () => {
   const { root, dir, close } = await sandbox(17680, {
+    QUEUE_CAPACITY: '0',
     TEAM_MAX_IN_FLIGHT: '1',
     MAX_IN_FLIGHT: '2',
     FIXTURE_DELAY: '750',

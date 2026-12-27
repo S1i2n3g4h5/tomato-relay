@@ -1,6 +1,7 @@
 import express from 'express'
 import { randomUUID } from 'node:crypto'
 import {
+  origin,
   one,
   all,
   run,
@@ -63,6 +64,69 @@ function yesterday() {
     end
   )
 }
+// One local simulation at a time. Browsers otherwise serialize a burst through
+// their per-origin connection pool. The token and prompts stay on loopback.
+let testingCapacity = false
+if (demo)
+  app.post('/api/admin/drill', protect, async (req, res) => {
+    check(!testingCapacity, 'drill_running', 409)
+    const teams = transaction(() => Array.from({ length: 3 }, () => createTeam({ rpm: 60, ttl: 0 })))
+    testingCapacity = true
+    res.set({
+      'Content-Type': 'application/x-ndjson',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no'
+    })
+    const signal = AbortSignal.timeout(20000)
+    const cancel = new AbortController()
+    res.on('close', () => cancel.abort())
+    const combined = AbortSignal.any([signal, cancel.signal])
+    async function stream(i) {
+      const start = performance.now()
+      const row = { i, ok: false }
+      try {
+        const upstream = await fetch(origin + '/v1/chat/completions', {
+          method: 'POST',
+          signal: combined,
+          redirect: 'error',
+          headers: {
+            Authorization: 'Bearer ' + teams[i % 3].api_key,
+            'Content-Type': 'application/json',
+            'X-Relay-Drill': 'capacity'
+          },
+          body: JSON.stringify({
+            model: 'auto',
+            stream: true,
+            stream_options: { include_usage: true },
+            messages: [{ role: 'user', content: 'Support check ' + i }],
+            max_tokens: 64
+          })
+        })
+        const body = await upstream.text()
+        row.ok = upstream.ok && body.includes('data: [DONE]') && body.includes('completion_tokens')
+        row.worker = upstream.headers.get('x-relay-worker')
+        row.wait = Number(upstream.headers.get('x-relay-queue-ms') || 0)
+        row.queued = upstream.headers.has('x-relay-queue-ms')
+      } catch {
+        row.ok = false
+      }
+      row.ms = Math.round(performance.now() - start)
+      if (!res.destroyed) res.write(JSON.stringify(row) + String.fromCharCode(10))
+    }
+    try {
+      await Promise.all(Array.from({ length: 144 }, (_, i) => stream(i)))
+    } finally {
+      testingCapacity = false
+      transaction(() => {
+        for (const t of teams) run('DELETE FROM keys WHERE team=?', t.id)
+      })
+      res.end()
+    }
+  })
+app.get('/api/admin/capacity', protect, (_, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.json(capacity || { pool: [] })
+})
 let capacity
 process.on('message', (message) => {
   if (message.capacity) capacity = message.capacity

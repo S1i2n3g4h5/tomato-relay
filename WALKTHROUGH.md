@@ -54,3 +54,7 @@ Finish in API docs. Use the admin MCP action to show yesterday’s IST spend ran
 Run the same message in Routing lab on Groq and Gemini. Compare first visible text against the per-trace first event. Set Fail Groq, run again and inspect the two attempts and the recovery. Select Export evidence and verify that the report excludes the prompt, generated answer and trial key.
 
 Show [the paired live comparison](docs/live.md). V2 treated “Where is my refund?” as another disbursement request. Both adapters made that exact error. V3 clarified status versus action. The fixture has only six known samples. Explain why this is a regression check and why customer eligibility remains enforced by code. Rerun T101 within one sandbox, then use New sandbox so the next reviewer can exercise a fresh order.
+
+## Capacity demo
+
+Open Capacity in the local admin simulation. Run the 144-stream drill. Each tile reflects a real SSE completion using the built-in provider fixture. Show the worker split and the number that waited. Show a queued trace with the admission interval. Compare the two 500-call Docker measurements. Queueing improved completion while increasing latency. The primary process distributes TCP connections, applies the shared RPM window and rotates between teams. SQLite serializes short wallet transactions and the trace worker commits batches. Redis is optional and holds only eligible exact answers. The next constraint is single-host write contention or vendor quota, depending on workload.

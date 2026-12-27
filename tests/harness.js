@@ -20,6 +20,8 @@ export async function sandbox(port, overrides = {}) {
     GROQ_API_KEY: '',
     GEMINI_API_KEY: '',
     FIXTURE_DELAY: '5',
+    REDIS_URL: '',
+    GATEWAY_WORKERS: '1',
     ...overrides
   }
   const child = fork('./start.js', ['--demo'], { env })

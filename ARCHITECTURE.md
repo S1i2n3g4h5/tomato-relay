@@ -1,10 +1,13 @@
 # Tomato Relay architecture
 
-The single deployed image starts five independently scheduled Node processes. Only the gateway accepts public connections. Control and agent bind to loopback. Two workers have no listening socket. The supervisor initializes the ledger, passes only the required tokens to each child, relays trace events over IPC and stops the group if a process exits.
+The single deployed image starts four services plus one to eight gateway processes. Only the gateway accepts public connections. Control and agent bind to loopback. Two workers have no listening socket. The supervisor initializes the ledger, passes only the required tokens to each child, relays trace events over IPC and stops the group if a process exits.
 
 ```mermaid
 flowchart LR
-  Client[SDK or browser] --> G[Gateway]
+  Client[SDK or browser] --> L[Round-robin TCP listener]
+  L --> G[Gateway pool]
+  G <-->|Permit and release| D[Admission supervisor]
+  G -->|Optional exact hit| H[(Private Redis)]
   G -->|HTTP| C[Control API, admin UI and MCP]
   G -->|HTTP| A[Refund agent]
   A -->|Bearer and tools| G
@@ -66,6 +69,14 @@ This deliberately sacrifices recall. A narrow vocabulary and a finite list of ri
 
 The dashboard is a public challenge view. It exposes sanitized traces, aggregates, prompt examples and test cases. The admin bearer protects mutations, full policy configuration, key controls and MCP. Team keys only authorize model endpoints. The viewer can mint short-budget eval keys when enabled. Filtered patterns cover common Indian identifiers and Devanagari digits. Pattern detection misses obfuscation and context-dependent personal information. Avoid real customer data in this public demo.
 
+## Gateway pool
+
+One Node cluster primary distributes new connections round-robin. Each keep-alive connection stays with its worker through every SSE delta. GATEWAY_WORKERS defaults to one and supports up to eight. Each worker has its own MiniLM encoder, provider latency estimates and circuit breakers. Extra workers increase memory consumption. A worker failure stops the group so the container supervisor can restart it consistently.
+
+The supervisor grants team and host slots via IPC. The same sliding RPM window applies to a key across workers. A single team can occupy at most 64 active and 32 waiting calls by default. The scheduler cycles through eligible teams and preserves arrival order within each team. A full team queue gives 429. A full host queue or an expired wait gives 503. QUEUE_CAPACITY defaults to 512, QUEUE_TIMEOUT_MS to 5000. Setting QUEUE_CAPACITY=0 restores immediate rejection. A disconnect cancels pending work. Waiting holds no funds, provider connection or embedding computation. The gateway reloads authorization after waiting and rechecks the wallet transactionally before dispatch. Trace credits are divided across workers and returned to the sender after commit.
+
+Redis is optional. Eligible exact requests first check a hashed key scoped to the ledger session, team, route, settings, topics and cache policy. An exact SQLite lookup avoids running MiniLM on a repeat even with Redis disabled. Semantic matching follows only on an exact miss. A Redis hit never extends expiry. A disconnected or slow server falls back to SQLite with a 35 ms per-command timeout. The sidecar stores answer data, uses bounded memory and runs only on the internal Compose network. SQLite retains the budget ledger. Multi-host writes still require a shared transactional database and a cross-host scheduler.
+
 ## Capacity and shutdown
 
 - **Admission.** One gateway process owns the counters. It authenticates the key and checks the team ID across all active keys before incrementing RPM, computing an embedding or reserving money. TEAM_MAX_IN_FLIGHT defaults to 64. MAX_IN_FLIGHT defaults to 96. A busy team receives HTTP 429 and a busy host receives HTTP 503. Both send Retry-After of one second. Wait at least that long and add jitter. A stream holds its slot through retries, repair and fallback. The finally block releases it on every exit.
@@ -77,7 +88,7 @@ The dashboard is a public challenge view. It exposes sanitized traces, aggregate
 
 | Likely constraint | Evidence to collect | Next change |
 | --- | --- | --- |
-| Vendor throttles and sustained connections | 429s, retries, TTFT and open probes by provider | Contract more upstream capacity, add admission queues and a fixed retry budget. |
+| Vendor throttles and sustained connections | 429s, retries, TTFT and open probes by provider | Contract more upstream capacity, tune queue deadlines and add a fixed retry budget. |
 | One SQLite writer | Lock wait, hold age and WAL size | Put atomic holds and charge reconciliation in Postgres. Add request-ID uniqueness to a durable settlement journal. |
 | CPU and linear similarity search | Embedding p95 and rows scanned per hit | Run batched inference outside the event loop and use a tenant-filtered ANN index followed by the same guard checks. |
 | Process memory | Per-key windows, shadow lag and IPC backlog | Move rolling windows into centralized atomic storage, replace process-local trace credits with a durable broker with deduplicating consumers. |
@@ -90,7 +101,8 @@ The deployed topology assumes one replica with a durable local filesystem. SQLit
 | Module | Responsibility |
 | --- | --- |
 | start.js, db.js | Supervisor, environment checks, seed records, prepared statements, SQL transactions |
-| capacity.js | Team and host concurrency, trace credits and process counters |
+| admission.js, capacity.js | Fair scheduling, host-wide quotas, trace credits and worker counters |
+| hot-cache.js | Optional exact Redis reuse, expiry, fallback and telemetry |
 | gateway.js | Contract, rate admission, holds, schema repair, SSE, response and trace lifecycle |
 | providers.js | Route ranking, billing rates, upstream HTTP and SSE, circuit states and explicit simulation |
 | privacy.js | Language normalization, redaction, topic enforcement and similarity search |

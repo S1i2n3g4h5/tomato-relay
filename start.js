@@ -1,3 +1,5 @@
+import cluster from 'node:cluster'
+import { schedule, admissionStats, workers } from './admission.js'
 import { fork } from 'node:child_process'
 
 import { existsSync } from 'node:fs'
@@ -69,7 +71,23 @@ transaction(() => {
     process.env.SERVICE_TOKEN.slice(0, 10)
   )
 })
+// Each new ledger session gets its own shared, short-lived cache namespace.
+process.env.CACHE_EPOCH = crypto.randomUUID()
 const children = new Map()
+const gateways = Array.from({ length: workers }, (_, i) => 'gateway-' + (i + 1))
+const drained = new Set()
+const samples = new Map()
+function report() {
+  const pool = [...samples.values()].sort((a, b) => a.workerId - b.workerId)
+  const status = { ...admissionStats(), workers, pool, sampledAt: Date.now() }
+  for (const key of ['committed', 'traceLimit', 'outstanding', 'traceBusy']) {
+    status[key] = pool.reduce((sum, worker) => sum + worker[key], 0)
+  }
+  send('control', { capacity: status })
+}
+cluster.schedulingPolicy = cluster.SCHED_RR
+cluster.setupPrimary({ exec: './gateway.js', execArgv: [] })
+
 function send(name, message) {
   const child = children.get(name)
   if (child?.connected)
@@ -86,40 +104,53 @@ function stop(code) {
   stopping = true
   process.exitCode = code
   if (code) return terminate()
-  // IPC is ordered. The gateway's closing marker follows its last trace.
-  send('gateway', { drain: true })
+  // Each worker confirms its last trace commit before the group exits.
+  for (const name of gateways) send(name, { drain: true })
   setTimeout(() => {
     console.error('Drain deadline exceeded')
     process.exitCode = 1
     terminate()
   }, 25000).unref()
 }
-for (const service of ['traces', 'control', 'agent', 'runner', 'gateway']) {
+for (const service of ['traces', 'control', 'agent', 'runner', ...gateways]) {
+  const gateway = gateways.includes(service)
   const env = { ...process.env }
+  delete env.TEST_REDIS_URL
   // The local profile and the host pass tokens explicitly, without loading .env in workers.
   if (demo) {
     delete env.GEMINI_API_KEY
     delete env.GROQ_API_KEY
   }
-  if (service !== 'gateway') {
+  if (!gateway) {
+    delete env.REDIS_URL
     delete env.GROQ_API_KEY
     delete env.GEMINI_API_KEY
   }
   if (service !== 'control') delete env.ADMIN_TOKEN
   if (!['control', 'agent', 'runner'].includes(service)) delete env.SERVICE_TOKEN
-  const child = fork('./' + service + '.js', [], { env, execArgv: [] })
+  if (gateway) env.GATEWAY_ID = String(gateways.indexOf(service) + 1)
+  const child = gateway ? cluster.fork(env).process : fork('./' + service + '.js', [], { env, execArgv: [] })
   children.set(service, child)
   child.on('exit', () => {
     children.delete(service)
     if (!stopping) stop(1)
   })
-  if (service === 'gateway')
+  if (gateway)
     child.on('message', (row) => {
-      if (row.capacity) send('control', row)
-      else if (row.drained) terminate()
-      else send('traces', row)
+      if (row.op) {
+        schedule(row, (result) => send(service, { admission: row.id, result }))
+      } else if (row.capacity) {
+        samples.set(service, row.capacity)
+        report()
+      } else if (row.drained) {
+        drained.add(service)
+        if (drained.size === workers) terminate()
+      } else send('traces', row)
     })
-  if (service === 'traces') child.on('message', (receipt) => send('gateway', receipt))
+  if (service === 'traces')
+    child.on('message', ({ receipts }) => {
+      for (const [id, committed] of Object.entries(receipts)) send('gateway-' + id, { committed })
+    })
 }
 if (process.send) process.on('disconnect', () => stop(0))
 process.on('SIGINT', () => stop(0))

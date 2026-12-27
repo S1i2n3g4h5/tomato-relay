@@ -1,3 +1,4 @@
+import { scale, burstDrill } from './scale.js'
 import { matrix, samples } from './evidence.js'
 import { lab, labActions } from './lab.js'
 import {
@@ -97,6 +98,7 @@ const armTable = (rows) =>
   )
 import { verification, verify } from './verify.js'
 export const views = {
+  scale,
   lab,
   verify: verification,
   traces: (d) => [
@@ -510,6 +512,7 @@ async function post(action, b) {
 const value = (id) => $(id).value
 const number = (id) => Number(value(id))
 export const actions = {
+  burst: burstDrill,
   ...labActions,
   async rematch() {
     if (!admin()) return

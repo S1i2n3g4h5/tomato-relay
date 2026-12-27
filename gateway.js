@@ -1,4 +1,5 @@
-import { beginTrace, acknowledge, acquire, release, capacity } from './capacity.js'
+import { cacheStatus } from './hot-cache.js'
+import { beginTrace, acknowledge, acquire, release, capacity, limit, workerId } from './capacity.js'
 import express from 'express'
 import http from 'node:http'
 import { once } from 'node:events'
@@ -12,17 +13,6 @@ const app = express()
 app.disable('x-powered-by')
 const demo = process.env.SIMULATE === 'true'
 const enabled = process.env.ENABLE_EVAL === 'true'
-const limits = new Map()
-function limit(id, n) {
-  const now = Date.now()
-  const hits = (limits.get(id) || []).filter((x) => x > now - 60000)
-  check(hits.length < n, 'rate_limit_exceeded', 429)
-  hits.push(now)
-  limits.set(id, hits)
-}
-setInterval(() => {
-  for (const [key, hits] of limits) if (hits.at(-1) < Date.now() - 60000) limits.delete(key)
-}, 60000)
 const auth = (req) =>
   one(
     'SELECT teams.*,keys.hash FROM teams JOIN keys ON team=teams.id WHERE hash=? AND active=1',
@@ -45,9 +35,9 @@ app.get('/v1/models', (req, res) => {
 })
 if (enabled) {
   app.get('/api/eval/providers', (_, res) => res.json({ providers: providers.map((p) => p.name) }))
-  app.post('/api/eval/team', express.json({ limit: '8kb' }), (req, res) => {
-    limit('eval:' + req.ip, 30)
-    if (!demo) limit('eval:global', Number(process.env.MAX_TEAMS_PER_MINUTE || 60))
+  app.post('/api/eval/team', express.json({ limit: '8kb' }), async (req, res) => {
+    await limit('eval:' + req.ip, 30)
+    if (!demo) await limit('eval:global', Number(process.env.MAX_TEAMS_PER_MINUTE || 60))
     const { rpm = 60, budget_inr = 5, blocked_topics = [] } = req.body || {}
     check(budget_inr <= 25 && rpm <= 300, 'eval_cap')
     const { api_key } = transaction(() => createTeam({ rpm, budget_inr, blocked_topics }))
@@ -205,25 +195,32 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
     cost: 0,
     hit: false,
     fallback: false,
-    detail: { attempts: [] }
+    detail: { attempts: [], worker: workerId }
   }
   const start = performance.now()
   const controller = new AbortController()
   res.on('close', () => {
     if (!res.writableEnded) controller.abort()
   })
-  res.set('X-Request-Id', t.id)
+  res.set({ 'X-Request-Id': t.id, 'X-Relay-Worker': String(workerId) })
   let held = false
   let admitted = false
   const elapsed = () => Math.round((performance.now() - start) * 10) / 10
   try {
-    const team = auth(req)
+    let team = auth(req)
     check(team, 'invalid_api_key', 401)
     t.team = team.id
-    acquire(team.id)
+    const grant = await acquire(team, t.id, controller.signal)
     admitted = true
-    limit(team.hash, team.rpm)
-    res.set('X-RateLimit-Remaining-Requests', String(team.rpm - limits.get(team.hash).length))
+    if (grant.queued) {
+      t.detail.queueMs = grant.waitMs
+      res.set('X-Relay-Queue-Ms', String(grant.waitMs))
+      // A key may be revoked or a policy edited during a wait.
+      team = auth(req)
+      check(team && team.id === t.team, 'invalid_api_key', 401)
+    }
+    controller.signal.throwIfAborted()
+    res.set('X-RateLimit-Remaining-Requests', String(grant.remaining))
     check(team.spent < team.budget, 'budget_exceeded', 429)
     check(team.used < team.tokens, 'token_budget_exceeded', 429)
     t.detail.admittedMs = elapsed()
@@ -244,7 +241,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
     const order = route(body, team, req, t)
     t.detail.route = order.map((p) => p.name)
     // Enforce a deployment-wide ceiling even across independently minted keys.
-    if (!demo) limit('global', Number(process.env.GLOBAL_RPM || 300))
+    if (!demo) await limit('global', Number(process.env.GLOBAL_RPM || 300))
     const chaos = enabled && req.get('X-Tomato-Chaos')?.match(/^fail-provider=([\w-]+)$/)?.[1]
     if (!chaos && req.get('X-Tomato-Pin') === 'strict') {
       check(
@@ -266,6 +263,8 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
         req.get('X-Tomato-Cache') === 'bypass' ||
         req.get('X-Relay-Job')
     )
+    t.detail.cacheLayer = cache.layer || 'bypass'
+    res.set('X-Relay-Cache-Layer', t.detail.cacheLayer)
     t.detail.similarity = cache.score
     t.detail.cacheMs = elapsed()
     t.hit = !!cache.answer
@@ -289,6 +288,11 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
       reserve(team, t, body, validate ? 2 : 1)
       held = true
       const upstream = { ...body }
+      // A fixed demo-only delay lets a browser reproduce simultaneous slow streams.
+      if (demo && req.get('X-Relay-Drill') === 'capacity' && team.name.startsWith('Eval ')) {
+        upstream.fixtureDelay = 700
+        t.detail.drill = 'capacity'
+      }
       if (validate) {
         upstream.stream = false
         delete upstream.stream_options
@@ -317,7 +321,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
       }
       result.provider = t.provider
       result.model = t.model
-      if (!t.fallback && !body.stream) cache.save?.(result)
+      if (!t.fallback && !body.stream) await cache.save?.(result)
       if (
         team.shadow &&
         !req.get('X-Relay-Job') &&
@@ -377,7 +381,8 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
     t.status = e.status || 500
     t.detail.error = e.status ? e.code : 'internal'
     if (t.status === 429) res.set('Retry-After', '60')
-    if (['gateway_busy', 'team_concurrency_exceeded'].includes(e.code)) res.set('Retry-After', '1')
+    if (['gateway_busy', 'team_concurrency_exceeded', 'queue_timeout'].includes(e.code))
+      res.set('Retry-After', '1')
     if (t.status === 503 && t.detail.pinOnly) {
       const c = circuits[t.detail.route[0]]
       if (c?.until > Date.now()) res.set('Retry-After', String(Math.ceil((c.until - Date.now()) / 1000)))
@@ -389,7 +394,7 @@ app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, re
       next(e)
     }
   } finally {
-    if (admitted) release(t.team)
+    if (admitted) release(t.id)
     if (held) settle(t)
     t.ms = Math.round((performance.now() - start) * 10) / 10
     process.send?.(t)
@@ -402,8 +407,8 @@ app.get('/api/circuits', (req, res) =>
     )
   )
 )
-app.use((req, res) => {
-  if (req.path === '/api/refund') limit('agent:' + req.ip, 30)
+app.use(async (req, res) => {
+  if (req.path === '/api/refund') await limit('agent:' + req.ip, 30)
   const port =
     req.path === '/api/refund'
       ? Number(process.env.AGENT_PORT || 7303)
@@ -433,7 +438,7 @@ function finishDrain() {
   if (closed && capacity().outstanding === 0) process.send({ drained: true })
 }
 function report() {
-  if (process.connected) process.send({ capacity: capacity() })
+  if (process.connected) process.send({ capacity: { ...capacity(), cache: cacheStatus() } })
 }
 setInterval(report, 1000).unref()
 process.on('message', (message) => {
