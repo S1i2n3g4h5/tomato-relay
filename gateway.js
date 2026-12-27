@@ -148,13 +148,16 @@ function adapt(req) {
         (typeof m.content === 'string' ||
           m.tool_calls ||
           (Array.isArray(m.content) &&
-            m.content.every((x) => x.type === 'text' && typeof x.text === 'string')))
+            m.content.every((x) => x?.type === 'text' && typeof x.text === 'string')))
     )
   check(b.n === undefined || b.n === 1, 'only_one_choice')
   check(b.stream == null || typeof b.stream === 'boolean')
   const body = {
     model: b.model,
-    messages: b.messages,
+    // Treat text parts as one message before topic checks, redaction and routing.
+    messages: b.messages.map((m) =>
+      Array.isArray(m.content) ? { ...m, content: m.content.map((part) => part.text).join('') } : m
+    ),
     max_tokens: b.max_completion_tokens ?? b.max_tokens ?? 512,
     stream: b.stream || false
   }
@@ -176,12 +179,13 @@ function adapt(req) {
     'presence_penalty'
   ])
     if (b[key] != null) body[key] = b[key]
-  if (b.tools)
+  if (b.tools != null)
     check(
       Array.isArray(b.tools) &&
         b.tools.length <= 32 &&
         b.tools.every((x) => x?.type === 'function' && typeof x.function?.name === 'string')
     )
+  if (body.tools?.length === 0) delete body.tools
   return body
 }
 app.post('/v1/chat/completions', express.json({ limit: '96kb' }), async (req, res, next) => {

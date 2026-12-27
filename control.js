@@ -226,14 +226,27 @@ app.post('/api/admin/:action', protect, (req, res) => {
     switch (action) {
       case 'team':
         return createTeam(b)
-      case 'policy':
-        check(one('SELECT id FROM teams WHERE id=?', id))
+      case 'policy': {
+        const team = one('SELECT * FROM teams WHERE id=?', id)
+        check(team)
         run(
           'UPDATE teams SET budget=?,tokens=?,rpm=?,topics=?,policy=?,threshold=?,ttl=?,ab=?,shadow=? WHERE id=?',
-          ...config(b),
+          ...config({
+            budget_inr: team.budget,
+            token_budget: team.tokens,
+            rpm: team.rpm,
+            blocked_topics: JSON.parse(team.topics),
+            policy: team.policy,
+            threshold: team.threshold,
+            ttl: team.ttl,
+            ab: team.ab,
+            shadow: team.shadow,
+            ...b
+          }),
           id
         )
         break
+      }
       case 'key':
         check(one('SELECT id FROM teams WHERE id=?', id))
         return { api_key: issue(id) }

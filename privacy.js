@@ -102,6 +102,7 @@ export async function lookup(body, team, route, skip) {
     !team.ttl ||
     body.messages.length !== 1 ||
     body.messages[0].role !== 'user' ||
+    Object.keys(body.messages[0]).some((field) => field !== 'role' && field !== 'content') ||
     body.tools ||
     body.response_format ||
     body.temperature > 0 ||

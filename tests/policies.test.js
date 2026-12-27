@@ -42,6 +42,8 @@ test('cache expiration, disable switch, English and Hindi policy revocation', as
   assert.equal((await call(key, q)).status, 403)
   assert.equal((await call(key, 'सट्टा')).status, 403)
   await post('/api/admin/policy', { id, ttl: 0 })
+  assert.equal((await call(key, q)).status, 403)
+  await post('/api/admin/policy', { id, blocked_topics: [] })
   assert.equal(await ask(), 'MISS')
   assert.equal(await ask(), 'MISS')
 })

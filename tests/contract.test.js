@@ -76,6 +76,9 @@ test('cosine reuse with team, negation, amount, entity and model boundaries', as
   assert.equal(await hit('Explain the refund policy.'), 'HIT')
   assert.equal(await hit('What is the refund policy?', await team()), 'MISS')
   assert.equal(await hit('What is the refund policy?', key, { model: 'groq' }), 'MISS')
+  const named = (name) => ({ messages: [{ role: 'user', content: 'Hello', name }] })
+  assert.equal(await hit('Hello', key, named('Anu')), 'MISS')
+  assert.equal(await hit('Hello', key, named('Sam')), 'MISS')
   assert.equal(await hit('What is not the refund policy?'), 'MISS')
   assert.equal(await hit('What is the return policy?'), 'MISS')
   assert.equal(await hit('refund 100 rupees'), 'MISS')
@@ -177,6 +180,35 @@ test('A/B arm reporting and shadow result', async () => {
   assert.equal(result.h.get('x-tomato-provider'), 'groq')
   const job = await waitFor((d) => d.jobs.find((j) => j.id === id && j.state === 'complete'))
   assert.equal(job.result.candidate, 'gemini')
+  const trace = await waitFor((d) => d.traces.find((t) => t.id === job.result.trace))
+  assert.equal(trace.detail.pinOnly, true)
   assert.equal(job.result.status, 200)
   assert.ok((await snapshot()).arms.some((a) => a.name === 'B'))
+})
+test('updating a routing policy preserves previously configured topic and spend limits', async () => {
+  const create = await request(
+    '/api/admin/team',
+    { name: 'Limited', blocked_topics: ['gambling'], rpm: 2, budget_inr: 0.01 },
+    admin
+  )
+  const { id, api_key } = create.data
+  const update = await request('/api/admin/policy', { id, policy: 'quality' }, admin)
+  assert.equal(update.status, 200)
+  const row = (await snapshot()).teams.find((team) => team.id === id)
+  assert.equal(row.policy, 'quality')
+  assert.equal(row.budget, 0.01)
+  assert.equal(row.rpm, 2)
+  assert.equal((await chat(api_key, 'gambling')).status, 403)
+  assert.equal((await chat(api_key, 'hello', { max_tokens: 8192 })).status, 429)
+  assert.equal((await chat(api_key)).status, 429)
+})
+test('text parts use the same topic checks, redaction and tools as strings', async () => {
+  const key = await team({ blocked_topics: ['gambling'] })
+  const parts = (...values) => values.map((text) => ({ type: 'text', text }))
+  assert.equal((await chat(key, parts('gam', 'bling'))).status, 403)
+  assert.equal((await chat(key, [null])).status, 400)
+  const r = await chat(key, parts('call 98765', '43210'), { tools: [] })
+  assert.equal(r.status, 200)
+  const trace = await waitFor((d) => d.traces.find((t) => t.id === r.h.get('x-request-id')))
+  assert.equal(trace.detail.redacted, true)
 })

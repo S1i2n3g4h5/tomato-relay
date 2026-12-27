@@ -27,19 +27,19 @@ npm.cmd run live
 
 Open http://127.0.0.1:8081. In another terminal run `npm.cmd run smoke -- http://127.0.0.1:8081`. Check the response for both pinned providers. Service logins use the bottom-left workspace control and ADMIN_TOKEN. For provider access a bearer key from Playground is sufficient. Provider secrets stay on the server.
 
-### Publish the local commit
+### Publish a revision
 
-Create a public repository called `tomato-relay` at [GitHub New](https://github.com/new). Leave it empty, without a license, generated README or default ignore file. The brief asks for creation after the unlock. From this directory, run the following in PowerShell, substituting the GitHub owner.
+The public source is [S1i2n3g4h5/tomato-relay](https://github.com/S1i2n3g4h5/tomato-relay). The local workspace tracks origin/main. A new contributor can clone it with Git. Use the branch that corresponds to the running service in the walkthrough.
 
 ```powershell
 git status --short
 git log -1 --oneline
 git ls-files .env 'data/*' 'node_modules/*'
-git remote add origin https://github.com/YOUR-USERNAME/tomato-relay.git
-git push -u origin main
+npm.cmd test
+git push origin main
 ```
 
-The third command should print nothing. Use Git Credential Manager when Git asks for authentication. If working from a ZIP, first extract it, enter the folder, then run `git init -b main`, `git add .`, `git diff --cached --stat` and `git commit -m "Build Tomato Relay"`. Local secret files and data stay outside the archive.
+The third command should print nothing. Commit the intended changes before pushing. After pushing, check the [container workflow](https://github.com/S1i2n3g4h5/tomato-relay/actions/workflows/verify.yml) for the exact commit.
 
 ## Render deployment
 

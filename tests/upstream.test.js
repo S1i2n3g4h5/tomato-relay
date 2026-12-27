@@ -110,6 +110,49 @@ test('after any emitted delta a broken stream cannot replay through another prov
   assert.equal(t.detail.attempts[0].estimated, true)
   assert.ok(t.cost > 0)
 })
+test('a terminal marker without a finish reason cannot commit a truncated stream', async () => {
+  globalThis.fetch = async () =>
+    new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: [DONE]\n\n')
+  const t = next()
+  await assert.rejects(
+    invoke(t, true, async () => {
+      t.started = true
+    }),
+    /stream_interrupted/
+  )
+  assert.equal(t.detail.attempts.length, 1)
+  assert.ok(t.cost > 0)
+})
+test('an empty stream retries before sending any bytes', async () => {
+  let count = 0
+  globalThis.fetch = async () =>
+    new Response(
+      ++count === 1
+        ? 'data: [DONE]\n\n'
+        : 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    )
+  const t = next()
+  const result = await invoke(t, true)
+  assert.equal(result.finish, 'stop')
+  assert.deepEqual(
+    t.detail.attempts.map((a) => a.status),
+    [502, 200]
+  )
+})
+test('partial upstream usage is reconciled before pricing and charging', async () => {
+  for (const counts of [
+    { prompt_tokens: 45, total_tokens: 49 },
+    { completion_tokens: 4, total_tokens: 49 },
+    { prompt_tokens: 45, completion_tokens: 4 }
+  ]) {
+    globalThis.fetch = async () => Response.json({ ...(await ok().json()), usage: counts })
+    const t = next()
+    const result = await invoke(t)
+    assert.deepEqual(result.usage, usage)
+    assert.equal(t.tokens, 49)
+    assert.ok(Number.isFinite(t.cost) && t.cost > 0)
+  }
+})
 test('PII examples with common separators', () => {
   for (const sample of [
     'person+label@tomato.in',

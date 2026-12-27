@@ -1,5 +1,7 @@
 # Tomato Relay
 
+[![Contract and Docker checks](https://github.com/S1i2n3g4h5/tomato-relay/actions/workflows/verify.yml/badge.svg)](https://github.com/S1i2n3g4h5/tomato-relay/actions/workflows/verify.yml) · [Latest source ZIP](https://github.com/S1i2n3g4h5/tomato-relay/archive/refs/heads/main.zip) · [Deployment checklist](DEPLOY.md)
+
 An OpenAI-compatible chat gateway backed by Groq and Gemini for the Tomato AI Platform challenge. One dashboard shows where a request went, what it cost, whether its answer came from cache, and how the gateway recovered when a provider failed.
 
 **Try it in the browser.** Open **Verification → Run checks**. Each row comes from an HTTP request to the running instance. The report includes trace IDs, observed status codes and elapsed time. Open **Traces** and select a fallback row for the attempt timeline.

@@ -91,7 +91,7 @@ async function evaluate({ name, versions, cases, team }, job) {
   return results
 }
 async function shadow({ team, body, original, primary, cost, ms }) {
-  const r = await call(body, team)
+  const r = await call(body, team, true)
   return {
     primary,
     candidate: r.provider,

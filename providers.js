@@ -185,6 +185,21 @@ async function* upstream(p, body, signal) {
   }
   throw failure(502)
 }
+function reconcileUsage(usage, body, attempt) {
+  const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : undefined)
+  let input = count(usage?.prompt_tokens)
+  let output = count(usage?.completion_tokens)
+  const total = count(usage?.total_tokens)
+  if (input === undefined && total >= output) input = total - output
+  // Include reasoning tokens when only the total includes them.
+  if (total >= input) output = Math.max(output ?? 0, total - input)
+  if (input === undefined || output === undefined) {
+    attempt.estimated = true
+    input ??= Math.ceil(JSON.stringify(body.messages).length / 4)
+    output ??= body.max_tokens
+  }
+  return { ...usage, prompt_tokens: input, completion_tokens: output, total_tokens: input + output }
+}
 export const circuits = {}
 export async function complete(order, body, t, chaos, emit, signal) {
   for (const [index, p] of order.entries()) {
@@ -238,22 +253,9 @@ export async function complete(order, body, t, chaos, emit, signal) {
         }
         if (!body.stream && (!message || (!message.content && !message.tool_calls?.length)))
           throw failure(502)
-        if (
-          usage &&
-          Number.isFinite(usage.total_tokens) &&
-          usage.total_tokens > usage.prompt_tokens + usage.completion_tokens
-        ) {
-          // Some adapters report reasoning only in the total token count.
-          usage.completion_tokens = usage.total_tokens - usage.prompt_tokens
-        }
-        if (!usage) {
-          if (!body.stream) throw failure(502)
-          usage = {
-            prompt_tokens: Math.ceil(JSON.stringify(body.messages).length / 4),
-            completion_tokens: body.max_tokens
-          }
-          attempt.estimated = true
-        }
+        if (body.stream && !finish) throw failure(502)
+        if (!body.stream && !usage) throw failure(502)
+        usage = reconcileUsage(usage, body, attempt)
         attempt.ms = Math.floor((performance.now() - begin) * 10) / 10
         attempt.status = 200
         attempt.input = usage.prompt_tokens
@@ -283,9 +285,9 @@ export async function complete(order, body, t, chaos, emit, signal) {
         // A partial stream may still incur charges. Record a conservative
         // ceiling if the upstream didn't send the final usage event.
         if (t.started && attempt.cost === undefined) {
-          attempt.estimated = !usage
-          attempt.input = usage?.prompt_tokens ?? Math.ceil(JSON.stringify(body.messages).length / 4)
-          attempt.output = usage?.completion_tokens ?? body.max_tokens
+          usage = reconcileUsage(usage, body, attempt)
+          attempt.input = usage.prompt_tokens
+          attempt.output = usage.completion_tokens
           attempt.cost = price(p, attempt.input, attempt.output)
           t.tokens += attempt.input + attempt.output
           t.cost += attempt.cost

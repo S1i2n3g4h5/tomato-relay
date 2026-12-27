@@ -8,4 +8,4 @@ Compare live streams, inject a provider outage and inspect the recovery trace, f
 A refund agent prevents duplicate payouts. Pinned evaluations expose regressions across two prompt versions and two models.
 ```
 
-Paste the new public GitHub URL and the public HTTPS origin in the two link fields. The origin serves the dashboard, the evaluator endpoints and /v1.
+Paste https://github.com/S1i2n3g4h5/tomato-relay and the public HTTPS origin in the two link fields. The origin serves the dashboard, the evaluator endpoints and /v1.
