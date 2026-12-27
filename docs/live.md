@@ -4,6 +4,12 @@ These observations came from the native live server on port 8081 and its Docker 
 
 [Full routing comparison](live-routing.png) · [Failure drill](live-recovery.png) · [Live contract checks](live-checks.png) · [Evaluation evidence](live-scores.png) · [Refund receipt](live-agent.png)
 
+## Railway verification
+
+The [public gateway](https://relay-production-35c8df25.up.railway.app) answered in live mode with MiniLM. Both adapters passed pinned text, streaming fallback in each direction and structured tool selection. A subsequent restart retained all 19 recorded requests. After moving the workspace to Railway Free and redeploying, both adapters again passed the streamed tool argument, final usage and schema probes.
+
+[View both request traces](failover.png). These were evaluation requests with deliberately injected failures. The attempt clocks on the two requests are independent. The successful alternate responses came from the real providers. The earlier local timing and pricing results below describe a separate run.
+
 ## Compared models
 
 | Adapter | Model accepted by the live adapter | Cost estimate per million input and output tokens |

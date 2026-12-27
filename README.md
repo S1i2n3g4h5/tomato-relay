@@ -1,198 +1,154 @@
-# Tomato Relay
+<p align="center">
+  <a href="https://relay-production-35c8df25.up.railway.app/#lab"><img src="docs/relay.png" width="100%" alt="Tomato Relay, an LLM gateway. In this failure drill Groq returns 503 and Gemini answers with 200."></a>
+</p>
 
-[![Contract and Docker checks](https://github.com/S1i2n3g4h5/tomato-relay/actions/workflows/verify.yml/badge.svg)](https://github.com/S1i2n3g4h5/tomato-relay/actions/workflows/verify.yml) · [Latest source ZIP](https://github.com/S1i2n3g4h5/tomato-relay/archive/refs/heads/main.zip) · [Deployment checklist](DEPLOY.md)
+<p align="center">
+  <strong><a href="https://relay-production-35c8df25.up.railway.app/">Open the live dashboard</a> &nbsp; · &nbsp; <a href="https://relay-production-35c8df25.up.railway.app/#lab">Run a failover drill</a> &nbsp; · &nbsp; <a href="https://relay-production-35c8df25.up.railway.app/#verify">Run 11 checks</a> &nbsp; · &nbsp; <a href="docs/api.md">API examples</a></strong>
+</p>
 
-An OpenAI-compatible chat gateway backed by Groq and Gemini for the Tomato AI Platform challenge. One dashboard shows where a request went, what it cost, whether its answer came from cache, and how the gateway recovered when a provider failed.
+<p align="center">
+  <a href="https://github.com/S1i2n3g4h5/tomato-relay/actions/workflows/verify.yml"><img alt="Contract and Docker checks" src="https://github.com/S1i2n3g4h5/tomato-relay/actions/workflows/verify.yml/badge.svg"></a>
+  <a href="https://relay-production-35c8df25.up.railway.app/health"><img alt="Railway health endpoint" src="https://img.shields.io/badge/Railway-health-19191f?logo=railway&logoColor=white"></a>
+  <a href="https://nodejs.org/"><img alt="Node.js 24.15 or higher" src="https://img.shields.io/badge/Node.js-24.15%2B-287451?logo=nodedotjs&logoColor=white"></a>
+</p>
 
-**Try it in the browser.** Open **Verification → Run checks**. Each row comes from an HTTP request to the running instance. The report includes trace IDs, observed status codes and elapsed time. Open **Traces** and select a fallback row for the attempt timeline.
+Tomato Relay gives product teams one OpenAI-compatible endpoint for **Groq and Gemini**. Each team gets its own keys, routing policy, cache and spending limits. Follow a request ID through retries, streamed tokens and the final charge in rupees.
 
-[Start locally in Windows](docs/first-run.md) · [Live model evidence](docs/live.md) · [Three-line submission](SUBMISSION.md)
+## Can you spot the outage?
 
-![Gateway overview from the live local workspace](docs/overview.png)
+Open the [Routing lab](https://relay-production-35c8df25.up.railway.app/#lab). Leave the support prompt in place, choose **Fail Groq** under *Failure injection*, then click **Compare streams**. On your first run, the lab creates a capped evaluation key automatically. Both lanes bypass the cache.
 
-[View all 11 observed results in the simulation screenshot](docs/verification.png) · [Read the verification record](docs/verification.md)
+[![Routing lab result. The left lane recovers from two injected Groq failures through Gemini. The right lane calls Gemini directly.](docs/routing.png)](docs/live-recovery.png)
 
-[Architecture](ARCHITECTURE.md) · [Deployment and submission](DEPLOY.md) · [Walkthrough](WALKTHROUGH.md) · [Engineering notes and sources](RESEARCH.md) · [AI usage](AI_USAGE.md)
+**In this run, both replies finished on Gemini.** Click **Inspect trace** under the recovered reply. You’ll see two failures, a successful third attempt and a single request ID.
 
-## Start here
+[![Two Railway traces. Groq returned two injected 503s before Gemini succeeded. The second trace reverses the failure and Groq succeeds. Each trace shows the provider attempts and cumulative timing.](docs/failover.png)](https://relay-production-35c8df25.up.railway.app/#traces)
 
-Use Node 24.15+ and npm. The repo includes a lockfile. Run commands from the repository root. Windows PowerShell can use `npm.cmd` in place of `npm`.
+*Two requests from the public Railway deployment. The 503s were injected. The successful completions came from the live providers. The [routing screenshot](docs/live-recovery.png) above is a separate local live run.*
 
-```sh
-npm ci --ignore-scripts
-npm run setup
-npm run demo
-```
+**Why stop retrying once text appears?** If the first provider has already streamed half a sentence or a tool argument, replaying the request can duplicate output. Relay switches providers only before the first streamed event. If a stream breaks later, it reports the interruption and records the attempt. [See the regression tests](tests/upstream.test.js).
 
-Open [localhost:8080](http://127.0.0.1:8080). The loopback simulation signs into the admin workspace automatically. Its test admin token is `local-demo-admin` and the support key is `local-demo-support`. The Simulation indicator covers deterministic model replies and illustrative request history. Every request from the playground still crosses the gateway and writes an actual local trace. Start with `DEMO_HISTORY=false` and a fresh data directory to see only your requests.
+> [!TIP]
+> [Verification](https://relay-production-35c8df25.up.railway.app/#verify) exercises authentication, blocked topics, budget and rate limits, cache isolation, PII handling, outages in both directions, tool use and trace delivery. The public demo uses live quota. Stick to sample data. After an idle period, the first request may take a few seconds to wake the service.
 
-Setup generates random administrator and service tokens once and verifies four local MiniLM files. It preserves an existing .env. Offline demo works with a sparse concept encoder when the model is absent. The production Docker image includes MiniLM. No Python, Redis or external database process is required.
+## Try it without a provider key
 
-### Connect both providers
-
-1. Put **GROQ_API_KEY** and **GEMINI_API_KEY** in the ignored local .env created above. Leave the generated SERVICE_TOKEN private. Use billable projects with access to the configured models.
-2. Run `npm run check` and then `npm run live`. Open [localhost:8081](http://127.0.0.1:8081). Open the workspace menu at the bottom left and enter ADMIN_TOKEN from your own .env to manage policies. The public viewer can create a scoped evaluation key from Playground.
-3. In a separate terminal, run `npm run smoke -- http://127.0.0.1:8081`. The probe requires live mode, checks both providers independently, exercises tool calls and forces failover in both directions. It consumes provider quota. If either pinned model falls back, the smoke test fails.
-4. For the same live image used by the deployment, run `docker compose up -d --build` and open [localhost:8082](http://127.0.0.1:8082). The Compose volume has a separate ledger. For a native single-service host use `npm start` with a persistent DATA_DIR and the model path configured.
-
-Two adapters run with Groq and Gemini. The local live smoke test pinned both independently. The production container passed the same check. See [actual measurements](docs/live.md) and [release steps](DEPLOY.md).
-
-## Walkthrough with evidence
-
-1. Open **Routing lab**. Send the same support request through both providers. Compare first text, total latency, usage and estimated spend. Inject a failure, rerun, inspect upstream attempts and export the receipts.
-2. Open **Evaluations**. Compare refund-intent v2 and v3. Review the status check that both older prompts classified incorrectly. Only fully covered runs enter the ranking.
-3. In **Refund agent**, try T101 twice and then T102. The first order has one ledger reference. The delivered order requires human review. Select a turn to inspect its trace.
-4. Open **Verification** and run the contract in a signed-out browser. The suite uses provider quota in live mode.
-
-![Two real upstreams compared with first-text timing, actual usage and estimated spend](docs/live-routing.png)
-
-[Live browser checks](docs/live-checks.png) · [Injected Groq outage](docs/live-recovery.png) · [Measured evaluation](docs/live.md)
-
-## Judge contract
-
-Set ENABLE_EVAL=true. The examples use a Bash shell with Node available. Change BASE to the public origin for judging.
-
-```bash
-BASE=http://127.0.0.1:8080
-curl -fsS "$BASE/api/eval/providers"
-TEAM=$(curl -fsS "$BASE/api/eval/team" -H 'Content-Type: application/json' \
-  -d '{"rpm":60,"budget_inr":5,"blocked_topics":["gambling"]}')
-KEY=$(node -p "JSON.parse(process.argv[1]).api_key" "$TEAM")
-curl -iN "$BASE/v1/chat/completions" -H "Authorization: Bearer $KEY" \
-  -H 'Content-Type: application/json' -H 'X-Tomato-Chaos: fail-provider=gemini' \
-  -d '{"model":"auto","stream":true,"messages":[{"role":"user","content":"Name a fruit."}]}'
-```
-
-The default evaluation team selects Gemini first under its price policy. The example should yield `X-Tomato-Provider: groq`, `X-Tomato-Fallback: true`, SSE deltas and a terminal `[DONE]`. Each response carries `X-Request-Id`. Chaos and team provisioning depend on ENABLE_EVAL. A positive cap on public trial funding and a deployment-wide spend ceiling bound exposure. See [deployment settings](DEPLOY.md).
-
-| Endpoint | Behavior |
-| --- | --- |
-| GET /health | Startup mode, embedding backend and provider names. |
-| GET /api/eval/providers | Returns `{"providers":["groq","gemini"]}`. |
-| POST /api/eval/team | Empty JSON or optional rpm, budget_inr, blocked_topics. Returns api_key once. |
-| GET /v1/models | Team bearer, model IDs and owners. |
-| POST /v1/chat/completions | Compatible text chat, streamed deltas, tool definitions, function arguments and tool results. |
-| GET /api/snapshot | Dashboard metrics, recent metadata and job results. Admin bearer unlocks policy and key metadata. |
-| POST /api/admin/:action | Admin only. See the allowlist in control.js. |
-| POST /api/refund | JSON message with T101, T102 or T103. Mock orders and gateway traces. |
-| POST /api/reference-eval | Fixed 24-call reference matrix, deduplicated for five minutes. |
-| POST /mcp | Admin bearer. Stateless JSON-RPC with tool discovery and calls. |
-
-### Fetch a streaming completion
-
-```js
-const r = await fetch(base + '/v1/chat/completions', {
-  method: 'POST',
-  headers: { Authorization: 'Bearer ' + teamKey, 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    model: 'gemini', stream: true, stream_options: { include_usage: true },
-    messages: [{role: 'user', content: 'Say hello in Hindi.'}]
-  })
-})
-if (!r.ok) throw Error('HTTP ' + r.status)
-for await (const event of r.body.pipeThrough(new TextDecoderStream())) process.stdout.write(event)
-```
-
-Use `model=auto` or an unknown model for team routing. The aliases `groq` and `gemini` and the configured model IDs pin the primary. `X-Tomato-Route` accepts cheapest, fastest and quality. Use `X-Tomato-Cache: bypass` to force dispatch. Requests accept one choice with text content. Unsupported image/audio inputs and multiple choices return a client error.
-
-### Registry and structured output
-
-```json
-{
-  "model":"auto",
-  "tomato_prompt":{"name":"refund-intent","variables":{"message":"Please reverse this charge"}},
-  "messages":[{"role":"user","content":"Return the label only."}],
-  "temperature":0,
-  "max_tokens":30
-}
-```
-
-Omit version to follow the live pointer. Set `tomato_prompt.version` to an integer to pin an earlier artifact. Try the following field on a JSON request in the same chat endpoint. Schema responses are buffered until validation succeeds. Validation includes one repair call and a final 422 if the result still fails.
-
-```json
-{"response_format":{"type":"json_schema","json_schema":{
-  "name":"receipt","schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}
-}}}
-```
-
-## Three decisions the reviewer can reproduce
-
-- **Model routing.** Stream the same prompt twice in Routing lab. Run one stream directly and inject a failure into the other. Export the metadata and compare provider attempts. The new traces show cumulative processing time separately from first visible text.
-- **Evaluation correctness.** Set the header X-Tomato-Pin to strict on an explicit provider to disable benchmark spillover. A model that is throttled cannot receive credit for a successful response from its alternate. The runner honors short Retry-After windows and records the initial request ID.
-- **Action safety.** A refund-status request can produce a classification error without releasing a second payment. The sandbox checks intent, order ID, eligibility, lookup and a unique receipt. See [the live six-case comparison and ledger](docs/live.md).
-
-## Coverage and evidence
-
-| Area | How to exercise it |
-| --- | --- |
-| M1 Gateway | Playground streaming, Verification tool call, tests/contract.test.js. Two cloud adapters require live credentials. |
-| M2 Resilience | Providers → Test failover. Inspect attempt errors, retry and alternate route in Traces. |
-| M3 Limits | Verification checks 401/403/429. tests/policies.test.js races two keys sharing a token budget. |
-| M4 Semantic cache | Send “What is the refund policy?” and “Explain the refund policy.” with temperature zero, streaming off and identical model and team. Inspect similarity. Try a negation or a number. |
-| M5 Guardrails | Guardrails shows Unicode-normalized PII. The schema test proves paid usage aggregation and bounded repair. |
-| M6 Registry and evals | Evaluations → run reference comparison. Compare labels, spend and latency. Admin can add cases, save a version and promote or roll back. |
-| M7 Observability | Overview, Spend, Traces and trace detail. SQLite events arrive asynchronously. Server retains metadata for 30 days. |
-| M8 Agent | Refund agent → request T101 for an eligible order, T102 for a delivered order. The tool ledger records one refund per order. |
-| G1 Administration | Teams & keys, routing policies, guardrails, key issuance and revocation. |
-| G2 Load | Run npm run load. Results and measurement boundary below. |
-| G3 Shadow | Admin enables shadow in team policy. Send an uncached, nonstreamed single user turn. Inspect Experiments for both latency and cost figures. |
-| Bonus | A/B arm metrics, Devanagari digits and Hindi blocking, JSON-over-HTTP MCP tools top_spend_yesterday and recent_failures. |
-
-The [verification record](docs/verification.md) includes the container, browser and official Python SDK checks. Use [the interview guide](WALKTHROUGH.md) to rehearse the four design questions.
-
-## Reproducible measurements
-
-```sh
-npm test
-npm run load
-npm run burst
-npm run smoke -- http://127.0.0.1:8080 --simulation
-# With both keys in the host and a live server running
-node scripts/wire.js http://127.0.0.1:8081
-```
-
-The suite uses isolated temporary databases. HTTP adapter tests supply synthetic upstream responses including fragmented SSE, timeouts, throttling, a broken stream and a half-open circuit. The separate live workflow exercises the external service URL.
-
-### 50 concurrent streams
-
-Docker on Linux with Node 24, 50 warmed connections, 100 ms simulation delay. All **50 streams completed in 256 ms**. Each stream must supply usage and a terminal event. The driver joins every request to its persisted trace.
-
-| Interval (ms) | p50 | p95 | p99 |
-| --- | ---: | ---: | ---: |
-| Gateway handler minus provider | 14.00 | 23.20 | 26.50 |
-| Client elapsed minus provider | 33.67 | 51.79 | 52.32 |
-| Client to first SSE event | 136.49 | 161.00 | 161.25 |
-| Client to final event | 219.28 | 248.05 | 249.05 |
-
-The handler starts after JSON parsing. Provider time includes dispatch, parsing and stream forwarding. The handler met the 50 ms p95 threshold. Client overhead includes transport and scheduling and exceeded it by 1.79 ms. Both calculations subtract each request’s own provider interval.
-
-### 500 streams across 40 teams
-
-Run **npm run burst:shed** and **npm run burst**. Each command starts an isolated temporary sandbox with two HTTP workers, a shared ceiling of 96 active calls and a simulated 350 ms upstream. Each burst launches 500 client requests immediately. The teams bypass reuse. These runs disable external networking and provider quotas.
-
-| Admission | Completed | Retryable 503 | Completed p95 | Wall time |
-| --- | ---: | ---: | ---: | ---: |
-| Reject at capacity | 165/500 | 335 | 1,224 ms | 1,494 ms |
-| Round-robin team queue | 500/500 | 0 | 2,475 ms | 2,867 ms |
-
-Queueing exchanged immediate rejection for higher latency. The two workers handled 258 and 242 requests. The queue peaked at 404 and wait p95 was 1,537 ms. A recovery probe returned 200. A second phase completed 500/500 calls at 50 concurrent while 10 dashboard viewers made 100 reads. Each run reconciled 1,001 trace IDs, zero spend on refusals and zero outstanding holds. Results vary with scheduling. See [recorded runs](public/measurements.js).
-
-### Try the scale demo
-
-Open **Capacity → Run 144 streams** in the local administrator simulation. Three temporary team keys call the actual streaming API against a 700 ms model fixture. Inspect worker distribution, queue delay and receipts in Traces. Live mode shows recorded comparisons and omits the drill endpoint.
-
-Set **GATEWAY_WORKERS=2** to distribute new connections across two gateway processes. For a local Redis cache alongside those workers, run:
+With [Node.js 24.15+](https://nodejs.org/) and npm installed, start a local simulation. It uses deterministic model responses while exercising the real HTTP handler, policies, accounting and trace writer.
 
 ~~~sh
-docker compose -f compose.yaml -f compose.scale.yaml up -d --build
+git clone https://github.com/S1i2n3g4h5/tomato-relay.git
+cd tomato-relay
+npm ci --ignore-scripts
+npm run demo
 ~~~
 
-The overlay starts a private, memory-limited Redis instance. Default Compose uses one gateway and persistent SQLite. The pool shares budgets, concurrency and rate limits on a single machine. [Design and trade-offs](ARCHITECTURE.md#gateway-pool).
+Open [localhost:8080](http://127.0.0.1:8080). The demo signs you in as an administrator. The demo can run without downloading model weights. It uses a sparse encoder when MiniLM is absent. Run `npm run setup` to download and verify the model files and create a local `.env`.
 
-## Evidence and limits
+### Make Gemini fail from your terminal
 
-- The isolated test suite passed 34 checks. Both live adapters also passed eleven browser checks, pinned function selection, SSE failure recovery, schema validation and streamed tool arguments. A second smoke probe passed against the production Docker image. Public hosting is pending.
-- Cost is a configurable INR conversion of reported usage and configured list rates. Missing usage on an interrupted stream is marked estimated. Model overrides need an accompanying price review in providers.js.
-- One host and one durable disk. RPM and circuit state reset on restart. Dashboard rollups use up to the most recent 50,000 traces and show the latest 100 rows. A hard process loss can drop queued trace metadata.
-- The public evaluator can mint capped keys and view team metrics and built-in examples. Use synthetic prompts and mock orders. Keep all admin credentials in the local environment or host settings.
-- Read [AI_USAGE.md](AI_USAGE.md) before the interview. The brief requires the entrant to understand the submitted code.
+Run this in a second terminal with Bash and curl. Use the built-in simulation key below. The hosted service requires its own evaluation key.
+
+~~~bash
+curl -iN http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Authorization: Bearer local-demo-support' \
+  -H 'Content-Type: application/json' \
+  -H 'X-Tomato-Chaos: fail-provider=gemini' \
+  -d '{"model":"gemini","stream":true,"messages":[{"role":"user","content":"Hello!"}]}'
+~~~
+
+Look for **`X-Tomato-Provider: groq`**, **`X-Tomato-Fallback: true`** and a final `data: [DONE]`. Find the `X-Request-Id` in [Traces](http://127.0.0.1:8080/#traces) to see the retry history.
+
+<details>
+<summary><strong>Use live models locally or run the Docker image</strong></summary>
+
+1. Run `npm run setup`. Add `GROQ_API_KEY` and `GEMINI_API_KEY` to the ignored `.env`. Keep the generated admin and service tokens private.
+2. Run `npm run check`, then `npm run live`. Open [localhost:8081](http://127.0.0.1:8081). Use the workspace menu and your own `ADMIN_TOKEN` for admin actions.
+3. For Docker, run `docker compose up -d --build`. Open [localhost:8082](http://127.0.0.1:8082). Compose keeps a separate durable ledger.
+4. Run the [live probes](docs/live.md#reproduce) against the instance you started. They consume model quota.
+
+On Windows, use `npm.cmd` if PowerShell blocks `npm.ps1`. [First run](docs/first-run.md) · [Deployment guide](DEPLOY.md) · [Environment settings](.env.example)
+
+</details>
+
+## What happens when 500 requests arrive at once?
+
+At 96 active requests, the gateway can reject the next caller immediately or make them wait. Both runs used **40 teams, two gateway workers, the same 96-slot ceiling and a 350 ms simulated upstream**.
+
+| 500 simultaneous streams | Completed | Rejected | Completion p95 |
+| :--- | ---: | ---: | ---: |
+| Reject at capacity | 165 | 335 | 1.22 s |
+| Queue by team | **500** | **0** | **2.48 s** |
+
+Queueing let 335 more requests finish. The trade-off was a longer wait. In the queued run, 404 calls waited, queue p95 was 1.54 s, and the ledger ended with **zero outstanding holds**. Both runs also completed 500 paced requests alongside 100 dashboard reads. [Raw measurements](public/measurements.js) · [Reproduce both runs](docs/benchmarks.md)
+
+[![Animated local drill. Of 144 streams, 96 started immediately, 48 queued and all 144 finished across two workers.](docs/drill.gif)](https://relay-production-35c8df25.up.railway.app/#scale)
+
+*The animation shows a separate 144-stream simulation. Green tiles started immediately. Amber tiles waited. Run it in the local demo under [Capacity → Run 144 streams](http://127.0.0.1:8080/#scale). The public [Capacity page](https://relay-production-35c8df25.up.railway.app/#scale) shows the recorded comparison.*
+
+### Where the work happens
+
+| While the client waits | After the response |
+| :--- | :--- |
+| Authenticate the key, admit a team, apply policy and look up an eligible answer. | The trace worker commits a batch and returns its slots to the gateways. |
+| On a miss, reserve funds and tokens atomically. Release the database write lock before calling a model. | The dashboard computes spend, provider attempts and latency percentiles from committed traces. |
+| Forward deltas as they arrive. Reconcile provider usage and release the hold. | A separate runner picks up evaluations and eligible shadow comparisons. |
+
+The [supervisor](start.js) balances new connections across gateway processes. The [scheduler](admission.js) enforces per-key limits across workers and rotates between waiting teams. **SQLite WAL** owns the ledger on one host. **Redis** is optional for exact cache hits. MiniLM handles eligible paraphrases after exact misses.
+
+A [second host](ARCHITECTURE.md#gateway-pool) would need shared budget transactions and admission state. Each gateway currently tracks its own provider latency and circuit breakers.
+
+## “Where is my refund?” is a status check
+
+Both providers classified **“Where is my refund?”** as a request for a new refund. The customer was asking about an existing payment. Version 3 of the prompt made that distinction explicit. Here’s what happened when both models reran the same six support messages.
+
+| Pinned model | v2 correct | v3 correct | Estimated cost for six calls, v2 → v3 |
+| :--- | ---: | ---: | ---: |
+| Groq | 5/6 | **6/6** | ₹0.02387 → ₹0.03378 |
+| Gemini | 5/6 | **6/6** | ₹0.00553 → ₹0.00862 |
+
+V3 cost more on both providers. The evaluator pins each candidate so a fallback can’t earn credit for the model under test. These are six regression cases per version and provider. [Read the experiment](docs/live.md) · [See the scorecards](docs/live-scores.png)
+
+The [refund agent](https://relay-production-35c8df25.up.railway.app/#agent) also checks the order before issuing a mock payment. Ask it to refund **T101** twice in the same tab, then try **T102**. Look for the same receipt on the repeat and a manual review for the delivered order.
+
+<details>
+<summary><strong>See the tool calls and the mock refund receipt</strong></summary>
+
+![Refund agent displaying the order lookup, issue_refund tool call and ₹349 receipt for T101.](docs/live-agent.png)
+
+The model proposes a tool call. The [order service](agent.js) checks the lookup, eligibility and receipt ledger. The sandbox uses fictional orders and tab-scoped receipts.
+
+</details>
+
+## Code and evidence
+
+| Question | Try it | Inspect it |
+| :--- | :--- | :--- |
+| Can two keys spend the same last rupee? | [Teams & keys](https://relay-production-35c8df25.up.railway.app/#teams) | [Concurrent holds](tests/policies.test.js) |
+| Can a cache hit cross teams or reverse a negation? | [Playground](https://relay-production-35c8df25.up.railway.app/#playground) | [Cache rules](privacy.js) · [Isolation tests](tests/contract.test.js) |
+| What reaches an upstream after PII filtering? | [Guardrails](https://relay-production-35c8df25.up.railway.app/#guardrails) | [Input processing](privacy.js) · [Schema validation](gateway.js) |
+| Can I compare prompt versions without a release? | [Evaluations](https://relay-production-35c8df25.up.railway.app/#evals) | [Prompt registry](control.js) · [Evaluation worker](runner.js) |
+| What did a fallback cost in rupees? | [Spend](https://relay-production-35c8df25.up.railway.app/#spend) | [Usage and pricing](providers.js) · [Trace batches](traces.js) |
+| How do I run a shadow or A/B experiment? | [Experiments](https://relay-production-35c8df25.up.railway.app/#experiments) | [Routing and comparison](runner.js) |
+
+Visitors can view the dashboard and run capped evaluation requests. Changes to policies, keys and prompt versions require the workspace admin token. [The local simulation](#try-it-without-a-provider-key) gives you the admin controls.
+
+<details>
+<summary><strong>Test commands, measurements and limitations</strong></summary>
+
+~~~sh
+npm test
+npm run load
+npm run burst:shed
+npm run burst
+npm run smoke -- http://127.0.0.1:8080 --simulation
+~~~
+
+The 50-stream simulation measured **23.2 ms p95** inside the handler after subtracting the provider interval. Client overhead was **51.79 ms p95**, 1.79 ms over the target. The [test report](docs/benchmarks.md) describes both clocks, upstream fixtures, trace reconciliation and how to rerun them.
+
+Public evaluation keys share a deployment spending cap. Model availability and quotas can change. The gateway estimates INR from configured rates. A process crash can lose uncommitted trace metadata. [Deployment limits](DEPLOY.md) · [Verification record](docs/verification.md)
+
+</details>
+
+---
+
+**Project guide** · [API & judging contract](docs/api.md) · [Architecture](ARCHITECTURE.md) · [Walkthrough](WALKTHROUGH.md) · [Research](RESEARCH.md) · [AI usage](AI_USAGE.md) · [Third-party assets](THIRD_PARTY.md)

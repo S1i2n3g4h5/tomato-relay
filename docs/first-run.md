@@ -2,6 +2,8 @@
 
 On this Windows machine, the live Node profile is at http://127.0.0.1:8081 and the persistent Compose profile is at http://127.0.0.1:8082. Port 8080 is the simulation workspace. Look for the green **Live** indicator and the provider names on /health.
 
+For the deployed version, [open Railway](https://relay-production-35c8df25.up.railway.app/#lab). It operates independently of the local processes below.
+
 ## Restart after a reboot
 
 1. Open the project in PowerShell. Run npm.cmd run check and then npm.cmd run live. Use another terminal for tests. The local configuration uses the private ignored .env and the existing model directory.
