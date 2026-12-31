@@ -12,6 +12,8 @@
   <a href="https://nodejs.org/"><img alt="Node.js 24.15 or higher" src="https://img.shields.io/badge/Node.js-24.15%2B-287451?logo=nodedotjs&logoColor=white"></a>
 </p>
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/s1i2n3g4h5-tomato-relay-mxkfp8?v=859f28d6d17ff6de6d99b9561b46e4bb)](https://m8ven.ai/mcp/s1i2n3g4h5-tomato-relay-mxkfp8?s=readme)
+
 Tomato Relay gives product teams one OpenAI-compatible endpoint for **Groq and Gemini**. Each team gets its own keys, routing policy, cache and spending limits. Follow a request ID through retries, streamed tokens and the final charge in rupees.
 
 ## Can you spot the outage?
